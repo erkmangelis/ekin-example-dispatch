@@ -85,6 +85,11 @@ jobs:
         run: |
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
           echo "CACHE_PASSWORD=$(openssl rand -hex 24)" >> .env
+          echo "MEILI_MASTER_KEY=$(openssl rand -hex 24)" >> .env
+          echo "RABBITMQ_PASSWORD=$(openssl rand -hex 24)" >> .env
+          # compose.yaml requires an OpenID Connect provider; the checks below call no signed-in route.
+          echo "OIDC_AUTHORITY=https://sso.example.com/realms/ci" >> .env
+          echo "OIDC_AUDIENCE=dispatch-api" >> .env
           # One machine sends all the load, so the rate limit would answer most of it with 429.
           echo "RATE_LIMITING_ENABLED=false" >> .env
           # The security scan below reads the routes from the OpenAPI document.
