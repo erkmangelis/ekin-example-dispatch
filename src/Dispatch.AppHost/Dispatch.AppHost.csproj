@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Runs with `dotnet run` and the dashboard and orchestrator packages from NuGet; the Aspire CLI
+         is optional. -->
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
+    <UserSecretsId>Dispatch-AppHost-0a85035a-7d21-46a5-ae71-395896a2e031</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The AppHost is a plain project since Aspire 17: the hosting packages bring the dashboard and
+         the orchestrator, and the apps are started by path (AddDotnetProject), not by project reference. -->
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <!-- Aspire.Hosting brings in a vulnerable YamlDotNet; the pin is in Directory.Packages.props. -->
+    <PackageReference Include="YamlDotNet" />
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" />
+    <PackageReference Include="Aspire.Hosting.RabbitMQ" />
+    <PackageReference Include="Aspire.Hosting.Valkey" />
+  </ItemGroup>
+
+
+</Project>

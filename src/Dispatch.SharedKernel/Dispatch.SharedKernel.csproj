@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The few building blocks every module and the host share: record metadata, soft delete, paging and
+    sorting. Keep it small and free of business rules; it references no module and no package.
+  -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dispatch.Modules.Notes" />
+    <InternalsVisibleTo Include="Dispatch.Api" />
+    <InternalsVisibleTo Include="Dispatch.Worker" />
+    <InternalsVisibleTo Include="Dispatch.Api.UnitTests" />
+    <InternalsVisibleTo Include="Dispatch.Api.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

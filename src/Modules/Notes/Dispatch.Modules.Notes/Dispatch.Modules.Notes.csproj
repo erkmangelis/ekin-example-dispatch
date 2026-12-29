@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The notes module: its entity, rules, store and table mapping. Its types are internal; only the host,
+    which composes the modules and serves them over HTTP, and the tests see inside. Another module may
+    use only what this one makes public. tests/Dispatch.ArchitectureTests checks these boundaries.
+  -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dispatch.Api" />
+    <InternalsVisibleTo Include="Dispatch.Worker" />
+    <InternalsVisibleTo Include="Dispatch.Api.UnitTests" />
+    <InternalsVisibleTo Include="Dispatch.Api.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../Dispatch.SharedKernel/Dispatch.SharedKernel.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Dispatch.Analyzers/Dispatch.Analyzers.csproj" />
+    <Project Path="src/Dispatch.Analyzers.CodeFixes/Dispatch.Analyzers.CodeFixes.csproj" />
+    <Project Path="src/Dispatch.Api/Dispatch.Api.csproj" />
+    <Project Path="src/Dispatch.AppHost/Dispatch.AppHost.csproj" />
+    <Project Path="src/Dispatch.SharedKernel/Dispatch.SharedKernel.csproj" />
+    <Project Path="src/Dispatch.Worker/Dispatch.Worker.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/" />
+  <Folder Name="/src/Modules/Notes/">
+    <Project Path="src/Modules/Notes/Dispatch.Modules.Notes/Dispatch.Modules.Notes.csproj" />
+    <Project Path="src/Modules/Notes/Dispatch.Modules.Notes.Contracts/Dispatch.Modules.Notes.Contracts.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Dispatch.Analyzers.Tests/Dispatch.Analyzers.Tests.csproj" />
+    <Project Path="tests/Dispatch.Api.IntegrationTests/Dispatch.Api.IntegrationTests.csproj" />
+    <Project Path="tests/Dispatch.Api.UnitTests/Dispatch.Api.UnitTests.csproj" />
+    <Project Path="tests/Dispatch.ArchitectureTests/Dispatch.ArchitectureTests.csproj" />
+  </Folder>
+</Solution>
