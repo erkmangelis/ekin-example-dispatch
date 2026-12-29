@@ -2,87 +2,60 @@ using System.Net;
 using System.Net.Http.Json;
 using Hangfire;
 using Hangfire.Storage;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Dispatch.Api.IntegrationTests;
 
-public sealed class JobTests(ApiFactory api) : IAsyncLifetime
+/// <summary>A driver erasing their trail is a queued job; dropping old trails is a recurring one.</summary>
+public sealed class JobTests(ApiFactory api)
 {
-    private HttpClient _client = null!;
-
-    public async ValueTask InitializeAsync() => _client = (await TestUsers.SignInNewUserAsync(api)).Client;
-
-    public ValueTask DisposeAsync()
-    {
-        _client.Dispose();
-        return ValueTask.CompletedTask;
-    }
-
     [Fact]
-    public async Task An_import_answers_202_and_a_background_job_creates_the_notes()
+    public async Task Erasing_my_trail_answers_202_and_a_background_job_erases_only_mine()
     {
-        var prefix = $"Import {Guid.NewGuid():N}";
+        using var company = await TestCompany.CreateAsync(api);
+        var now = DateTimeOffset.UtcNow;
+        await Trails.AddAsync(api.Services, company.NearDriverId, now.AddMinutes(-10), now.AddMinutes(-5));
+        await Trails.AddAsync(api.Services, company.FarDriverId, now.AddMinutes(-10));
 
-        var response = await _client.PostAsJsonAsync(
-            "/v1/notes/imports",
-            new { notes = new[] { new { title = $"{prefix} one", content = (string?)null }, new { title = $"{prefix} two", content = (string?)"Second" } } },
-            TestContext.Current.CancellationToken);
+        var response = await company.NearDriver.Client.PostAsync("/v1/driver/trail/erase", null, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
-        var accepted = await response.Content.ReadFromJsonAsync<ImportNotesResponse>(TestContext.Current.CancellationToken);
+        var accepted = await response.Content.ReadFromJsonAsync<EraseTrailResponse>(TestContext.Current.CancellationToken);
         Assert.False(string.IsNullOrEmpty(accepted!.JobId));
-        var notes = await Eventually.HoldsAsync(() => SearchAsync(prefix), items => items.Count == 2);
-        Assert.Contains(notes, note => note.Title == $"{prefix} two" && note.Content == "Second");
+        await Eventually.HoldsAsync(() => Trails.CountAsync(api.Services, company.NearDriverId), count => count == 0);
+        Assert.Equal(1, await Trails.CountAsync(api.Services, company.FarDriverId));
     }
 
     [Fact]
-    public async Task An_import_with_an_invalid_note_answers_400()
+    public async Task Only_drivers_erase_trails()
     {
-        var response = await _client.PostAsJsonAsync(
-            "/v1/notes/imports",
-            new { notes = new[] { new { title = "" } } },
-            TestContext.Current.CancellationToken);
+        using var company = await TestCompany.CreateAsync(api);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var response = await company.Shop.Client.PostAsync("/v1/driver/trail/erase", null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Fact]
-    public async Task Purging_removes_only_notes_deleted_before_the_cutoff()
+    public async Task Trimming_drops_only_points_older_than_the_trail_keeps()
     {
-        var kept = await CreateAsync();
-        var deleted = await CreateAsync();
-        (await _client.DeleteAsync($"/v1/notes/{deleted.Id}", TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        using var company = await TestCompany.CreateAsync(api);
+        var now = DateTimeOffset.UtcNow;
+        await Trails.AddAsync(api.Services, company.NearDriverId, now.AddDays(-FleetLimits.TrailDays - 1), now.AddHours(-1));
 
-        await using var scope = api.Services.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<INoteStore>();
-        // Other tests share this database, so only this note is made old enough to purge.
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await db.Notes.IgnoreQueryFilters()
-            .Where(note => note.Id == deleted.Id)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(note => note.DeletedAt, DateTimeOffset.UtcNow.AddDays(-60)), TestContext.Current.CancellationToken);
-        var purged = await store.PurgeDeletedAsync(DateTimeOffset.UtcNow.AddDays(-30), TestContext.Current.CancellationToken);
+        await using (var scope = api.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<TrimTrailsJob>().RunAsync(TestContext.Current.CancellationToken);
+        }
 
-        Assert.True(purged >= 1);
-        Assert.NotNull(await store.FindAsync(kept.Id, TestContext.Current.CancellationToken));
-        Assert.False(await db.Notes.IgnoreQueryFilters().AnyAsync(note => note.Id == deleted.Id, TestContext.Current.CancellationToken));
+        Assert.Equal(1, await Trails.CountAsync(api.Services, company.NearDriverId));
     }
 
     [Fact]
-    public void The_purge_job_is_scheduled_in_hangfire()
+    public void The_trim_job_is_scheduled_in_hangfire()
     {
         using var connection = api.Services.GetRequiredService<JobStorage>().GetConnection();
 
-        Assert.Contains(connection.GetRecurringJobs(), job => job.Id == PurgeDeletedNotesJob.Name && job.Cron == PurgeDeletedNotesJob.Cron);
+        Assert.Contains(connection.GetRecurringJobs(), job => job.Id == TrimTrailsJob.Name && job.Cron == TrimTrailsJob.Cron);
     }
-
-    private async Task<NoteResponse> CreateAsync()
-    {
-        var response = await _client.PostAsJsonAsync("/v1/notes", new { title = $"Note {Guid.NewGuid():N}" }, TestContext.Current.CancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<NoteResponse>(TestContext.Current.CancellationToken))!;
-    }
-
-    private async Task<IReadOnlyList<NoteResponse>> SearchAsync(string search) =>
-        (await _client.GetFromJsonAsync<PagedResult<NoteResponse>>($"/v1/notes?search={Uri.EscapeDataString(search)}", TestContext.Current.CancellationToken))!.Items;
 }

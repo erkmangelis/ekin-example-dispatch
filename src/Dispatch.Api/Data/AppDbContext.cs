@@ -3,9 +3,23 @@ using Wolverine.EntityFrameworkCore;
 
 namespace Dispatch.Api.Data;
 
-internal sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), INotesDbContext
+internal sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options), IFleetDbContext, IParcelsDbContext
 {
-    public DbSet<Note> Notes => Set<Note>();
+    public DbSet<Depot> Depots => Set<Depot>();
+
+    public DbSet<Dispatcher> Dispatchers => Set<Dispatcher>();
+
+    public DbSet<Driver> Drivers => Set<Driver>();
+
+    public DbSet<DriverStop> DriverStops => Set<DriverStop>();
+
+    public DbSet<DriverPosition> DriverPositions => Set<DriverPosition>();
+
+    public DbSet<Shop> Shops => Set<Shop>();
+
+    public DbSet<Parcel> Parcels => Set<Parcel>();
+
+    public DbSet<ParcelEvent> ParcelEvents => Set<ParcelEvent>();
 
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
@@ -19,8 +33,11 @@ internal sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbC
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
-        // The notes table's configuration lives with the notes store, in its own project.
-        modelBuilder.ApplyConfiguration(new NoteConfiguration());
+        // Migrations run CREATE EXTENSION postgis; the database image must ship PostGIS.
+        modelBuilder.HasPostgresExtension("postgis");
+        // Each module's table mappings live in the module's own project.
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(FleetStore).Assembly);
+        modelBuilder.ApplyConfigurationsFromAssembly(typeof(ParcelStore).Assembly);
 
         // Wolverine's outbox table, so an event saves in the same SaveChanges as the change it describes.
         // Wolverine creates and updates its own tables, so they stay out of the migrations.
@@ -31,5 +48,5 @@ internal sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbC
         }
     }
 
-    bool INotesDbContext.IsUniqueViolation(DbUpdateException exception) => DatabaseErrors.IsUniqueViolation(exception);
+    bool IParcelsDbContext.IsUniqueViolation(DbUpdateException exception) => DatabaseErrors.IsUniqueViolation(exception);
 }

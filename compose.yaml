@@ -26,6 +26,8 @@ services:
       OutboundHttp__Meilisearch__AllowHttp: "true"
       Search__Meilisearch__Key: ${MEILI_MASTER_KEY:?set MEILI_MASTER_KEY in .env}
       ConnectionStrings__Messaging: amqp://app:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@broker:5672
+      Tracking__LinkKey: ${TRACKING_LINK_KEY:?set TRACKING_LINK_KEY in .env}
+      Tracking__PublicBaseUrl: ${PUBLIC_BASE_URL:-http://localhost:8080}
       # Metrics for Prometheus on port 9464, which is not published: only the compose network reaches it.
       # 8081 is gRPC (HTTP/2 without TLS).
       ASPNETCORE_HTTP_PORTS: "8080;8081;9464"
@@ -104,7 +106,8 @@ services:
       retries: 10
 
   # A development OpenID Connect provider: docker compose --profile sso up -d keycloak. It imports
-  # keycloak/realm.json (user dev@example.com, password dev-password, role admin) and forgets
+  # keycloak/realm.json (dev@example.com with role admin, and dispatcher@, driver@ and shop@example.com,
+  # the sample company's people; password dev-password for all) and forgets
   # everything on restart. Admin console: http://localhost:8081 (admin / admin). Never deploy it.
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
@@ -136,7 +139,7 @@ services:
       timeout: 5s
       retries: 10
 
-  # The search engine: Meilisearch Community Edition (MIT). The app copies notes into it (see
+  # The search engine: Meilisearch Community Edition (MIT). The app copies parcels into it (see
   # docs/search.md), so losing its volume costs only a reindex: POST /v1/admin/search/reindex.
   search:
     image: getmeili/meilisearch:v1.59

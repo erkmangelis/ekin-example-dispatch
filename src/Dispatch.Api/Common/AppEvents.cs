@@ -3,11 +3,15 @@ namespace Dispatch.Api.Common;
 /// <summary>Event types the app publishes. Clients and webhook subscribers see these names.</summary>
 internal static class AppEventTypes
 {
-    public const string NoteCreated = "note.created";
-    public const string NoteUpdated = "note.updated";
-    public const string NoteDeleted = "note.deleted";
+    public const string ParcelBooked = "parcel.booked";
+    public const string ParcelAssigned = "parcel.assigned";
+    public const string ParcelUnassigned = "parcel.unassigned";
+    public const string ParcelPickedUp = "parcel.picked_up";
+    public const string ParcelDelivered = "parcel.delivered";
+    public const string ParcelFailed = "parcel.failed";
+    public const string ParcelCancelled = "parcel.cancelled";
 
-    public static readonly string[] All = [NoteCreated, NoteUpdated, NoteDeleted];
+    public static readonly string[] All = [ParcelBooked, ParcelAssigned, ParcelUnassigned, ParcelPickedUp, ParcelDelivered, ParcelFailed, ParcelCancelled];
 }
 
 /// <summary>

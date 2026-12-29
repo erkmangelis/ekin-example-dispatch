@@ -1,0 +1,110 @@
+# The demo, in one command and with nothing to fill in:
+#   docker compose -f compose.demo.yaml up --build
+# then open http://localhost:8080. Every browser tab gets a depot of its own (the whole sample
+# company: a dispatcher, six drivers, three shops and a morning's parcels), signed in through the
+# demo's own token issuer instead of a hosted provider, and removed after two hours. Five of the
+# drivers are driven by the page itself, so the board moves. This is not a deployment: compose.yaml
+# and docs/deployment.md are.
+name: dispatch-demo
+
+x-demo-settings: &demo-settings
+  ASPNETCORE_ENVIRONMENT: Production
+  ConnectionStrings__Default: Host=db;Database=app;Username=app;Password=demo-only
+  ConnectionStrings__Cache: cache:6379
+
+services:
+  demo:
+    build:
+      context: .
+      target: final
+    image: dispatch-demo:local
+    environment:
+      <<: *demo-settings
+      Api__UseHttpsRedirection: "false"
+      Database__MigrateOnStartup: "true"
+      Demo__Enabled: "true"
+      # The demo's issuer lives in the API itself; the API fetches its keys over plain HTTP from itself.
+      Demo__Issuer: http://localhost:8080/demo/oidc
+      Oidc__Authority: http://localhost:8080/demo/oidc
+      Oidc__RequireHttpsMetadata: "false"
+      Oidc__Audience: dispatch-api
+      OutboundHttp__Meilisearch__BaseAddress: http://search:7700
+      OutboundHttp__Meilisearch__AllowHttp: "true"
+      Search__Meilisearch__Key: demo-only-search-key-0123456789
+      ConnectionStrings__Messaging: amqp://app:demo-only@broker:5672
+      Tracking__LinkKey: demo-only-key-for-tracking-links-0123456789
+      Tracking__PublicBaseUrl: http://localhost:${DEMO_PORT:-8080}
+      # A parcel left waiting for pickup this long notifies the dispatcher: short, so a visitor sees it.
+      Messaging__PickupDueSeconds: "300"
+    ports:
+      - "${DEMO_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+      search:
+        condition: service_healthy
+
+  # Runs the jobs (the nightly trail trim, a driver erasing their trail).
+  worker:
+    build:
+      context: .
+      target: worker
+    image: dispatch-demo-worker:local
+    environment:
+      <<: *demo-settings
+    depends_on:
+      demo:
+        condition: service_started
+
+  db:
+    image: postgis/postgis:18-3.7-alpine
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: demo-only
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  cache:
+    image: valkey/valkey:9.1.3-alpine
+    command: ["valkey-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  search:
+    image: getmeili/meilisearch:v1.59
+    environment:
+      MEILI_MASTER_KEY: demo-only-search-key-0123456789
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+    tmpfs:
+      - /meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:7700/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  broker:
+    image: rabbitmq:4.2-management-alpine
+    hostname: broker
+    environment:
+      RABBITMQ_DEFAULT_USER: app
+      RABBITMQ_DEFAULT_PASS: demo-only
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20

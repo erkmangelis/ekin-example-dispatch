@@ -7,7 +7,7 @@ namespace Dispatch.Api.IntegrationTests.Webhooks;
 /// <summary>Webhooks this API sends: signed deliveries, retries, the delivery log and URL checks.</summary>
 public sealed class OutgoingWebhookTests(ApiFactory api) : IAsyncLifetime
 {
-    private static readonly string[] _unknownEventTypes = ["note.exploded"];
+    private static readonly string[] _unknownEventTypes = ["parcel.exploded"];
 
     private HttpClient _admin = null!;
 
@@ -20,18 +20,17 @@ public sealed class OutgoingWebhookTests(ApiFactory api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_subscriber_gets_a_signed_delivery_when_a_note_is_created()
+    public async Task A_shop_gets_a_signed_delivery_when_it_books_a_parcel()
     {
+        using var company = await TestCompany.CreateAsync(api);
         var url = WebhookReceiver.NewUrl();
-        var subscription = await SubscribeAsync(url, AppEventTypes.NoteCreated);
-        var title = $"Hooked {Guid.NewGuid():N}";
+        var subscription = await SubscribeAsync(company.Shop.Client, url, AppEventTypes.ParcelBooked);
 
-        using var created = await _admin.PostAsJsonAsync("/v1/notes", new { title, content = "Ping" }, TestContext.Current.CancellationToken);
-        created.EnsureSuccessStatusCode();
+        var parcel = await company.BookAsync();
 
-        // Every note created during the test run reaches this subscription; find this one.
+        // The event went through the outbox and the broker before it reached the webhook dispatcher.
         var delivery = await Eventually.HoldsAsync(
-            () => Task.FromResult(api.Subscribers.ReceivedAt(url).FirstOrDefault(webhook => Body(webhook).GetProperty("data").GetProperty("title").GetString() == title)),
+            () => Task.FromResult(api.Subscribers.ReceivedAt(url).FirstOrDefault(webhook => Body(webhook).GetProperty("data").GetProperty("id").GetGuid() == parcel.Id)),
             webhook => webhook is not null);
         var verification = StandardWebhooks.Verify(
             [subscription.Secret],
@@ -42,7 +41,50 @@ public sealed class OutgoingWebhookTests(ApiFactory api) : IAsyncLifetime
             DateTimeOffset.UtcNow,
             TimeSpan.FromMinutes(5));
         Assert.Equal(WebhookVerification.Valid, verification);
-        Assert.Equal(AppEventTypes.NoteCreated, Body(delivery).GetProperty("type").GetString());
+        var body = Body(delivery);
+        Assert.Equal(AppEventTypes.ParcelBooked, body.GetProperty("type").GetString());
+        Assert.Equal(parcel.TrackingCode, body.GetProperty("data").GetProperty("trackingCode").GetString());
+        // Webhooks leave the recipient's phone out.
+        Assert.False(body.GetProperty("data").TryGetProperty("recipientPhone", out _));
+    }
+
+    [Fact]
+    public async Task A_shop_never_gets_another_shops_parcel_events()
+    {
+        using var ours = await TestCompany.CreateAsync(api);
+        using var theirs = await TestCompany.CreateAsync(api);
+        var ourUrl = WebhookReceiver.NewUrl();
+        var theirUrl = WebhookReceiver.NewUrl();
+        await SubscribeAsync(ours.Shop.Client, ourUrl, AppEventTypes.ParcelBooked);
+        await SubscribeAsync(theirs.Shop.Client, theirUrl, AppEventTypes.ParcelBooked);
+
+        var theirParcel = await theirs.BookAsync();
+        var ourParcel = await ours.BookAsync();
+
+        await Eventually.HoldsAsync(() => Task.FromResult(api.Subscribers.ReceivedAt(ourUrl).Count), count => count >= 1);
+        await Eventually.HoldsAsync(() => Task.FromResult(api.Subscribers.ReceivedAt(theirUrl).Count), count => count >= 1);
+        Assert.All(api.Subscribers.ReceivedAt(ourUrl), webhook => Assert.Equal(ourParcel.Id, Body(webhook).GetProperty("data").GetProperty("id").GetGuid()));
+        Assert.All(api.Subscribers.ReceivedAt(theirUrl), webhook => Assert.Equal(theirParcel.Id, Body(webhook).GetProperty("data").GetProperty("id").GetGuid()));
+    }
+
+    [Fact]
+    public async Task Another_users_subscription_is_not_found()
+    {
+        var owner = await TestUsers.SignInNewUserAsync(api);
+        var other = await TestUsers.SignInNewUserAsync(api);
+        var subscription = await SubscribeAsync(owner.Client, WebhookReceiver.NewUrl(), AppEventTypes.ParcelDelivered);
+
+        using var read = await other.Client.GetAsync(new Uri($"/v1/webhooks/subscriptions/{subscription.Subscription.Id}", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var deleted = await other.Client.DeleteAsync(new Uri($"/v1/webhooks/subscriptions/{subscription.Subscription.Id}", UriKind.Relative), TestContext.Current.CancellationToken);
+        var listed = await other.Client.GetFromJsonAsync<List<WebhookSubscriptionResponse>>(new Uri("/v1/webhooks/subscriptions", UriKind.Relative), TestContext.Current.CancellationToken);
+        var adminList = await _admin.GetFromJsonAsync<List<WebhookSubscriptionResponse>>(new Uri("/v1/webhooks/subscriptions", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
+        Assert.Empty(listed!);
+        Assert.Contains(adminList!, row => row.Id == subscription.Subscription.Id);
+        owner.Client.Dispose();
+        other.Client.Dispose();
     }
 
     [Fact]
@@ -95,7 +137,7 @@ public sealed class OutgoingWebhookTests(ApiFactory api) : IAsyncLifetime
     {
         using var response = await _admin.PostAsJsonAsync(
             "/v1/webhooks/subscriptions",
-            new { url, eventTypes = new[] { AppEventTypes.NoteCreated } },
+            new { url, eventTypes = new[] { AppEventTypes.ParcelBooked } },
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -129,19 +171,11 @@ public sealed class OutgoingWebhookTests(ApiFactory api) : IAsyncLifetime
             StandardWebhooks.Verify([secret], delivery!.Headers[StandardWebhooks.IdHeader], delivery.Headers[StandardWebhooks.TimestampHeader], delivery.Headers[StandardWebhooks.SignatureHeader], delivery.Body, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5)));
     }
 
-    [Fact]
-    public async Task Only_users_allowed_to_manage_webhooks_see_subscriptions()
+    private Task<WebhookSecretResponse> SubscribeAsync(Uri url, string eventType) => SubscribeAsync(_admin, url, eventType);
+
+    private static async Task<WebhookSecretResponse> SubscribeAsync(HttpClient client, Uri url, string eventType)
     {
-        var member = await TestUsers.SignInNewUserAsync(api);
-
-        using var response = await member.Client.GetAsync(new Uri("/v1/webhooks/subscriptions", UriKind.Relative), TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-    }
-
-    private async Task<WebhookSecretResponse> SubscribeAsync(Uri url, string eventType)
-    {
-        using var response = await _admin.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             "/v1/webhooks/subscriptions",
             new { url, eventTypes = new[] { eventType }, description = "Test" },
             TestContext.Current.CancellationToken);

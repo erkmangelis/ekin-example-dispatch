@@ -72,31 +72,40 @@
   <data name="ValidationUrl" xml:space="preserve">
     <value>{0} alanı geçerli bir http, https veya ftp adresi değil.</value>
   </data>
-  <data name="ValidationNoteSort" xml:space="preserve">
-    <value>En fazla {0} alana göre sıralayın ({1}); azalan sıra için alanın önüne '-' koyun.</value>
-  </data>
   <data name="RateLimitTitle" xml:space="preserve">
     <value>Çok fazla istek</value>
   </data>
   <data name="RateLimitDetail" xml:space="preserve">
     <value>Bu istemci için istek sınırına ulaşıldı. Daha sonra tekrar deneyin.</value>
   </data>
-  <data name="NotePreconditionFailedTitle" xml:space="preserve">
-    <value>Ön koşul sağlanmadı</value>
+  <data name="ParcelWrongStatusTitle" xml:space="preserve">
+    <value>Şu an mümkün değil</value>
   </data>
-  <data name="NotePreconditionFailedDetail" xml:space="preserve">
-    <value>If-Match notun güncel sürümünü göstermiyor. Notu yeniden okuyup değişikliğinizi tekrar uygulayın.</value>
+  <data name="ParcelWrongStatusDetail" xml:space="preserve">
+    <value>Gönderinin durumu bu adıma izin vermiyor. Nerede olduğunu görmek için yeniden okuyun.</value>
   </data>
-  <data name="NoteEditConflictTitle" xml:space="preserve">
+  <data name="ParcelStaleTitle" xml:space="preserve">
     <value>Düzenleme çakışması</value>
   </data>
-  <data name="NoteEditConflictDetail" xml:space="preserve">
-    <value>Not, siz okuduktan sonra değişti. Yeniden okuyup değişikliğinizi tekrar uygulayın.</value>
+  <data name="ParcelStaleDetail" xml:space="preserve">
+    <value>Gönderi siz okuduktan sonra değişti. Yeniden okuyup tekrar deneyin.</value>
   </data>
-  <data name="NoteDuplicateTitleTitle" xml:space="preserve">
-    <value>Başlık zaten kullanılıyor</value>
+  <data name="UnknownDriverTitle" xml:space="preserve">
+    <value>Bilinmeyen sürücü</value>
   </data>
-  <data name="NoteDuplicateTitleDetail" xml:space="preserve">
-    <value>Bu başlıkla bir not zaten var.</value>
+  <data name="UnknownDriverDetail" xml:space="preserve">
+    <value>Bu sürücü bu deponun aktif sürücülerinden biri değil.</value>
+  </data>
+  <data name="NotMemberTitle" xml:space="preserve">
+    <value>Henüz eklenmedi</value>
+  </data>
+  <data name="NotMemberDetail" xml:space="preserve">
+    <value>Hesabınız burada henüz {0} değil. Şirketten e-postanızı eklemesini isteyin.</value>
+  </data>
+  <data name="OffShiftTitle" xml:space="preserve">
+    <value>Vardiya dışı</value>
+  </data>
+  <data name="OffShiftDetail" xml:space="preserve">
+    <value>Önce vardiyanızı başlatın.</value>
   </data>
 </root>

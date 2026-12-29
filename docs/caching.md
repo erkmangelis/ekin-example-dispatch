@@ -9,15 +9,16 @@ Two kinds of cache, both set up in `src/Dispatch.Api/Infrastructure/Caching`:
 
 ## HybridCache: values
 
-`NoteCache` (`Features/Notes/NoteCache.cs`) is the example: `GET /v1/notes/{id}` reads through it,
-and every save that changes a note removes its entry afterwards.
+The public tracking page is the example: recipients refresh it, so `GET /v1/track/{code}` reads
+through HybridCache for five seconds (`TrackingEndpoints.CacheFor`), and `ParcelService` removes
+the entry after every change, so a new status shows at once while a driver's moving position may
+be a few seconds old.
 
 ```csharp
-var note = await cache.GetOrCreateAsync(
-    $"notes:{id:N}",
-    (store, id),
-    static async (state, token) => await state.store.FindAsync(state.id, token),
-    tags: ["notes"],
+var tracked = await cache.GetOrCreateAsync(
+    TrackingEndpoints.CacheKey(code),
+    async token => await LoadAsync(code, parcels, fleet, token),
+    new HybridCacheEntryOptions { Expiration = CacheFor, LocalCacheExpiration = CacheFor },
     cancellationToken: cancellationToken);
 ```
 
@@ -28,18 +29,19 @@ What HybridCache does for you:
 - **Copies.** Values are stored serialized, so each caller gets its own copy and cannot change the
   cached one by accident. Mark a type `[ImmutableObject(true)]` (and make it truly immutable) to skip
   the copy.
-- **Tags.** `RemoveByTagAsync("notes")` drops every entry with that tag.
+- **Tags.** `RemoveByTagAsync("tracking")` would drop every entry with that tag.
 
 Rules that keep cached data correct:
 
-1. **Read through the cache only where a slightly old value is fine** (showing a note), never where
-   a decision depends on it. Notes' writes read the store directly, so an edit's version check never
-   runs against a cached copy.
-2. **Remove the entry after every save** that changes, adds or deletes the data, as the note
-   endpoints do with `NoteCache.ForgetAsync`. Keys must be built from ids, never from user text.
-3. **Check access after the cache, not before.** The cache key has no user in it, so `GetAsync`
-   checks ownership on the cached note, the same as on one from the database.
-4. **"Not found" is cached too.** Creating a note removes its key for that reason.
+1. **Read through the cache only where a slightly old value is fine** (the tracking page), never
+   where a decision depends on it. `ParcelService` reads the parcel from the database, so a status
+   check never runs against a cached copy.
+2. **Remove the entry after every save** that changes the data, as `ParcelService` does. Keys must
+   be built from ids, never from user text: the tracking code is checked against its alphabet
+   (`TrackingCodes.IsWellFormed`) before it becomes part of a key.
+3. **Check access after the cache, not before.** The cache key has no secret in it, so the
+   endpoint checks the link's key on the cached value; a wrong key never gets a right key's answer.
+4. **"Not found" is cached too**, for five seconds: an unknown code cannot hammer the database.
 
 ### How fresh is it?
 

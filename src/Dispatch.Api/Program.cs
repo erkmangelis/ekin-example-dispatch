@@ -10,31 +10,37 @@ builder.Services.AddApiKeys();
 builder.Services.AddScoped<AppEvents>();
 builder.AddWebhooks();
 builder.AddNotifications();
-builder.Services.AddNotes();
-builder.Services.AddNoteApi();
+builder.Services.AddMembers();
+builder.Services.AddParcels();
+builder.Services.AddFleetJobs();
+builder.Services.AddHostedService<SilentShiftsLoop>();
 builder.AddSearch();
-builder.AddPlaces();
 builder.AddGrpcApi();
 builder.AddMessaging();
+builder.AddDemo();
 
 var app = builder.Build();
 
 app.UseApiDefaults();
+app.UseWebApp();
 app.MapHealthEndpoints();
+app.MapDemoIssuer();
 
 var api = app.NewVersionedApi();
-// Notes is the first feature with a second version.
-api.MapVersionedGroup(ApiVersions.V1, ApiVersions.V2).MapNoteEndpoints();
-
 var v1 = api.MapVersionedGroup(ApiVersions.V1);
+v1.MapMemberEndpoints();
+v1.MapShopEndpoints();
+v1.MapDispatchEndpoints();
+v1.MapDriverEndpoints();
+v1.MapTrackingEndpoints();
 v1.MapWebhookEndpoints();
 v1.MapNotificationEndpoints();
-v1.MapPlaceEndpoints();
 v1.MapApiKeyEndpoints();
 v1.MapProfileEndpoints();
+v1.MapDemoEndpoints(app.Configuration);
 
 var admin = v1.MapGroup("/admin").WithTags("Admin");
-admin.MapNoteAdminEndpoints();
+admin.MapCompanyAdminEndpoints();
 admin.MapAuditAdminEndpoints();
 admin.MapJobAdminEndpoints();
 admin.MapNotificationAdminEndpoints();
@@ -43,6 +49,7 @@ admin.MapSearchAdminEndpoints();
 app.MapGrpcApi();
 
 app.MapJobsDashboard();
+app.MapWebAppFallback();
 
 await app.PrepareDatabaseAsync();
 await app.RunAsync();

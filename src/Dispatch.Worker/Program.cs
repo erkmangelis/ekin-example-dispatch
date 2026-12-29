@@ -16,10 +16,10 @@ builder.Services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
 // Jobs run outside a request, so changes they save have no actor.
 builder.Services.AddHttpContextAccessor();
 builder.Services.TryAddSingleton<ICurrentActor, HttpCurrentActor>();
-// Jobs that change notes publish the change; here only search listens (see Common/AppEvents.cs).
-builder.Services.AddScoped<AppEvents>();
-builder.Services.AddSearchIndexing();
-builder.Services.AddNotes();
+// The worker runs the fleet's nightly trail trim. It has no message bus, so jobs that must publish an
+// integration event run in the API instead (see SilentShiftsLoop).
+builder.Services.AddMembers();
+builder.Services.AddFleetJobs();
 
 var app = builder.Build();
 

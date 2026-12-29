@@ -27,6 +27,11 @@ internal static class MessagingSetup
             // Handlers and sagas are found in this assembly, also when tests host the app.
             options.ApplicationAssembly = typeof(MessagingSetup).Assembly;
 
+            // One handler per message type. Wolverine 6 quietly combines two into one chain, Wolverine 7
+            // splits them, and a saga takes its messages alone: a second handler of a saga's message is
+            // never called. Fail at startup instead of losing work.
+            options.AssertNoCombinedHandlers();
+
             // The outbox, the inbox and scheduled messages, in the app's database. Wolverine creates
             // and updates its own tables at startup; they are left out of the EF Core migrations.
             options.PersistMessagesWithPostgresqlUsingNamedConnection("Default", MessagingOptions.Schema);
@@ -40,12 +45,18 @@ internal static class MessagingSetup
 
             // Integration events: what other services may react to. They go to a fanout exchange, and
             // this service's own queue is bound to it like any other subscriber's.
-            options.PublishMessage<NoteCreated>().ToRabbitExchange(MessagingOptions.Exchange);
-            options.PublishMessage<NoteUpdated>().ToRabbitExchange(MessagingOptions.Exchange);
-            options.PublishMessage<NoteDeleted>().ToRabbitExchange(MessagingOptions.Exchange);
-            // One message at a time, in the order they arrived: a note's NoteUpdated is never handled
-            // before its NoteCreated, which the follow-up saga relies on. Raise it for throughput only
-            // with handlers that do not care about order.
+            options.PublishMessage<ParcelBooked>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelAssigned>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelUnassigned>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelPickedUp>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelDelivered>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelFailed>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<ParcelCancelled>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<DriverShiftStarted>().ToRabbitExchange(MessagingOptions.Exchange);
+            options.PublishMessage<DriverShiftEnded>().ToRabbitExchange(MessagingOptions.Exchange);
+            // One message at a time, in the order they arrived: a parcel's ParcelUnassigned is never
+            // handled after the ParcelAssigned that followed it, which the fleet's stop list and the
+            // pickup watch rely on. Raise it for throughput only with handlers that do not care about order.
             options.ListenToRabbitQueue(MessagingOptions.Queue, queue => queue.BindExchange(MessagingOptions.Exchange))
                 .Sequential();
 

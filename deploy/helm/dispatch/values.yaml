@@ -20,6 +20,7 @@ imagePullSecrets: []
 #   ConnectionStrings__Messaging
 #   Oidc__Authority, Oidc__Audience
 #   OutboundHttp__Meilisearch__BaseAddress, Search__Meilisearch__Key
+#   Tracking__LinkKey, Tracking__PublicBaseUrl
 existingSecret: dispatch
 
 # Settings that are not secret, as environment variables (Section__Key: value).

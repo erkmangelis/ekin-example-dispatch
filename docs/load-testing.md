@@ -1,7 +1,7 @@
 # Load testing
 
-`loadtest/notes.js` is a [k6](https://grafana.com/docs/k6/latest/) script. Each virtual user
-creates a note, reads it and lists notes, over and over. It fails when:
+`loadtest/parcels.js` is a [k6](https://grafana.com/docs/k6/latest/) script. Each virtual user
+books a parcel as a shop, reads it and lists the shop's parcels, over and over. It fails when:
 
 - more than 1% of requests fail,
 - the 95th percentile response time is over 500 ms, or
@@ -18,14 +18,14 @@ measured: one client from one IP hits it in seconds):
 ```bash
 echo "RATE_LIMITING_ENABLED=false" >> .env
 docker compose up -d --build
-docker run --rm -i --network host grafana/k6:2.4.0 run - < loadtest/notes.js
+docker run --rm -i --network host grafana/k6:2.4.0 run - < loadtest/parcels.js
 ```
 
-Change the load with `-e`: `docker run --rm -i --network host -e VUS=50 -e DURATION=2m grafana/k6:2.4.0 run - < loadtest/notes.js`.
-With k6 installed, `k6 run -e VUS=50 loadtest/notes.js` does the same.
+Change the load with `-e`: `docker run --rm -i --network host -e VUS=50 -e DURATION=2m grafana/k6:2.4.0 run - < loadtest/parcels.js`.
+With k6 installed, `k6 run -e VUS=50 loadtest/parcels.js` does the same.
 
-The notes endpoints need a caller. Pass a bearer token (`-e TOKEN=...`) or an API key with the
-`notes:read` and `notes:write` scopes (`-e API_KEY=...`). Without either, the script measures only
+The shop endpoints need a shop. Pass a shop's bearer token (`-e TOKEN=...`) or a shop's API key with
+the `parcels:read` and `parcels:write` scopes (`-e API_KEY=...`). Without either, the script measures only
 `/health/ready`, which is what CI does.
 
 Put rate limiting back on (`RATE_LIMITING_ENABLED=true`, or remove the line) when you are done.
@@ -39,7 +39,8 @@ machine, no sign-in and the memory cache, 20 virtual users for 30 seconds:
 | --- | --- | --- | --- |
 | 26,371 | about 877 | 40.6 ms | 0% |
 
-That is one note created, read and listed per iteration, so about 290 full iterations a second.
+That number is Ekin's, measured on its notes example (one note created, read and listed per
+iteration); Dispatch has not been measured on that machine. Booking also writes the outbox.
 Treat it as a starting point, not a promise: the database on the same machine, the payloads and the
 hardware all change the result. Measure on your own hardware with your own data, and keep the
 numbers you get here so you notice when a change moves them.

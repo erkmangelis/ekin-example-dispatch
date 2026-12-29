@@ -20,6 +20,12 @@ internal sealed class WebhookSubscription
     /// <summary>The signing secret. Shown when the subscription is created or the secret rotated, never listed.</summary>
     public required string Secret { get; set; }
 
+    /// <summary>
+    /// The account whose events it gets, such as a shop's; null for the company's own integrations,
+    /// which get every event. Owners manage only their own subscriptions.
+    /// </summary>
+    public string? OwnerId { get; set; }
+
     public bool Enabled { get; set; } = true;
 
     /// <summary>Why it was turned off by the app, such as the subscriber answering 410 Gone.</summary>
@@ -114,6 +120,8 @@ internal sealed class WebhooksDbContext(DbContextOptions<WebhooksDbContext> opti
             subscription.Property(item => item.Description).HasMaxLength(WebhookSubscription.DescriptionMaxLength);
             subscription.Property(item => item.Secret).HasMaxLength(100);
             subscription.Property(item => item.DisabledReason).HasMaxLength(200);
+            subscription.Property(item => item.OwnerId).HasMaxLength(450);
+            subscription.HasIndex(item => item.OwnerId);
         });
 
         modelBuilder.Entity<WebhookDelivery>(delivery =>

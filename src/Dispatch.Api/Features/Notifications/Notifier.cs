@@ -12,9 +12,21 @@ internal static class NotificationTypes
     /// <summary>A message from the team, sent through <c>POST /v1/admin/notifications</c>.</summary>
     public const string Announcement = "announcement";
 
+    /// <summary>A driver got a new stop. Pushed to their phone as well.</summary>
+    public const string ParcelAssigned = "parcel.assigned";
+
+    /// <summary>For dispatchers: an assigned parcel was not picked up in time (see <c>PickupWatch</c>).</summary>
+    public const string PickupOverdue = "pickup.overdue";
+
+    /// <summary>For dispatchers: a driver went off shift with parcels still on them.</summary>
+    public const string ShiftEndedWithStops = "shift.ended_with_stops";
+
     public static readonly IReadOnlyDictionary<string, NotificationChannel[]> DefaultChannels = new Dictionary<string, NotificationChannel[]>(StringComparer.Ordinal)
     {
         [Announcement] = [NotificationChannel.Push],
+        [ParcelAssigned] = [NotificationChannel.Push],
+        [PickupOverdue] = [NotificationChannel.Push],
+        [ShiftEndedWithStops] = [NotificationChannel.Push],
     };
 }
 

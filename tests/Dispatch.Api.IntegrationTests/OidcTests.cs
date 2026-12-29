@@ -7,11 +7,11 @@ namespace Dispatch.Api.IntegrationTests;
 public sealed class OidcTests(ApiFactory api)
 {
     [Fact]
-    public async Task Notes_require_a_token()
+    public async Task The_api_requires_a_token()
     {
         using var anonymous = api.CreateClient();
 
-        var response = await anonymous.GetAsync("/v1/notes", TestContext.Current.CancellationToken);
+        var response = await anonymous.GetAsync("/v1/me/company", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -21,7 +21,7 @@ public sealed class OidcTests(ApiFactory api)
     {
         var user = await TestUsers.SignInNewUserAsync(api);
 
-        var response = await user.Client.GetAsync("/v1/notes", TestContext.Current.CancellationToken);
+        var response = await user.Client.GetAsync("/v1/me/company", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         user.Client.Dispose();
@@ -45,7 +45,7 @@ public sealed class OidcTests(ApiFactory api)
         using var client = api.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
-        var response = await client.GetAsync("/v1/notes", TestContext.Current.CancellationToken);
+        var response = await client.GetAsync("/v1/me/company", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

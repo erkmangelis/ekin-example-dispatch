@@ -15,27 +15,20 @@ public sealed class WorkerTests(ApiFactory api)
     {
         // A queue of its own, so the shared test app's server leaves this job alone.
         var queue = $"worker_{Guid.NewGuid():N}";
-        var title = $"Worker {Guid.NewGuid():N}";
-        var ownerId = Guid.NewGuid().ToString();
-        var import = new NoteImport(Guid.NewGuid(), ownerId, [new CreateNoteRequest { Title = title }]);
+        using var company = await TestCompany.CreateAsync(api);
+        await Trails.AddAsync(api.Services, company.NearDriverId, DateTimeOffset.UtcNow.AddMinutes(-5));
+        var erase = new EraseTrail(company.NearDriverId, DateTimeOffset.UtcNow);
 
         // The API queues the job and runs no server, as it does when deployed with the worker.
         await using var queuing = api.WithWebHostBuilder(builder => builder.UseSetting("Jobs:Queue", queue));
         await queuing.Services.GetRequiredService<IJobQueue>()
-            .EnqueueAsync<ImportNotesJob, NoteImport>(import, TestContext.Current.CancellationToken);
+            .EnqueueAsync<EraseTrailJob, EraseTrail>(erase, TestContext.Current.CancellationToken);
 
         await using var workerApp = new WorkerFactory(api, queue);
         using var client = workerApp.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/ready", TestContext.Current.CancellationToken)).StatusCode);
 
-        await Eventually.HoldsAsync(
-            async () =>
-            {
-                await using var scope = api.Services.CreateAsyncScope();
-                var store = scope.ServiceProvider.GetRequiredService<INoteStore>();
-                return (await store.ListAsync(ownerId, new NoteListQuery { Search = title }, TestContext.Current.CancellationToken)).Items;
-            },
-            notes => notes.Count == 1);
+        await Eventually.HoldsAsync(() => Trails.CountAsync(api.Services, company.NearDriverId), count => count == 0);
     }
 
     private sealed class WorkerFactory(ApiFactory api, string queue) : WebApplicationFactory<worker::Program>

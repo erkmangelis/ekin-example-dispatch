@@ -26,7 +26,8 @@ public sealed class MessagingOptions
     /// <summary>Create the exchange and the queue at startup. Turn it off where an operator owns the broker's topology.</summary>
     public bool AutoProvision { get; set; } = true;
 
-    /// <summary>How long after a note is created, without a change, it comes due for a follow-up (see <c>NoteFollowUp</c>).</summary>
-    [Range(1, 31_536_000)]
-    public int FollowUpAfterSeconds { get; set; } = 86_400;
+    /// <summary>How long after an assignment a parcel not yet picked up is overdue (see <c>PickupWatch</c>).</summary>
+    /// <remarks>Seconds, so tests can wait a moment instead of minutes. 2700 is 45 minutes.</remarks>
+    [Range(1, 86400)]
+    public int PickupDueSeconds { get; set; } = 2700;
 }

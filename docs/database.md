@@ -21,8 +21,9 @@ docker compose up -d db
 The compose database listens on `127.0.0.1:5432` only (`POSTGRES_PORT` in `.env` changes the port),
 so `dotnet run` on the same machine can reach it and the network cannot.
 
-In Development the app applies migrations on start (`Database:MigrateOnStartup`) and adds sample
-notes (`Database:SeedDevelopmentData`). Neither runs in any other environment unless you turn it on.
+In Development the app applies migrations on start (`Database:MigrateOnStartup`) and adds the
+sample company of `Data/SampleCompany.cs` (`Database:SeedDevelopmentData`): one Amsterdam depot, a
+dispatcher, six drivers, three shops and a morning's parcels. Sample data sets its own past times. Neither runs in any other environment unless you turn it on.
 
 ## Migrations
 
@@ -43,14 +44,15 @@ A unit test fails when the model changes without a migration.
 | `ISoftDeletable` | Turns `Remove` into an update that sets `DeletedAt` and `DeletedBy`. |
 | `IAudited` | Writes an `AuditEntry` in the same transaction: the action, each changed property's value before and after, the actor, the time and the trace id. |
 
-A soft-deletable entity also needs a query filter named `SoftDelete.Filter`, as `NoteConfiguration`
-has, and its unique indexes filtered to rows that are not deleted. Read deleted rows with
+A soft-deletable entity also needs a query filter named `SoftDelete.Filter` and its unique indexes
+filtered to rows that are not deleted (Dispatch has none: parcels close, they are never deleted). Read deleted rows with
 `IgnoreQueryFilters([SoftDelete.Filter])`; restore one by setting `DeletedAt` back to null. A save
 that changes nothing writes no audit entry.
 
 Audit entries hold the values they record, so never mark an entity `IAudited` if it keeps secrets in
-plain properties, and give audited entities keys you set before saving (Notes use
-`Guid.CreateVersion7()`). A note's history is `GET /v1/notes/{id}/history`.
+plain properties, or data that must not be kept for good (a driver's position), and give audited
+entities keys you set before saving (`Guid.CreateVersion7()`). Geography points are recorded as
+text (`POINT (lon lat)`). Depots, dispatchers and shops are audited here.
 Roles with the `audit.read` permission read every entry at `GET /v1/admin/audit`.
 
 Soft-deleted rows and audit entries are kept until you delete them. Plan a retention rule (for

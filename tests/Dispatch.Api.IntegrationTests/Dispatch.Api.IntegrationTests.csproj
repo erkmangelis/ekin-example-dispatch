@@ -32,9 +32,14 @@
       need depends on the options, and generated usings are never reported as unused.
     -->
     <Using Include="Dispatch.Api.Common" />
-    <Using Include="Dispatch.Api.Features.Notes" />
-    <Using Include="Dispatch.Modules.Notes" />
-    <Using Include="Dispatch.Modules.Notes.Contracts" />
+    <Using Include="Dispatch.Api.Features.Fleet" />
+    <Using Include="Dispatch.Api.Features.Members" />
+    <Using Include="Dispatch.Api.Features.Parcels" />
+    <Using Include="Dispatch.Api.Features.Tracking" />
+    <Using Include="Dispatch.Modules.Fleet" />
+    <Using Include="Dispatch.Modules.Fleet.Contracts" />
+    <Using Include="Dispatch.Modules.Parcels" />
+    <Using Include="Dispatch.Modules.Parcels.Contracts" />
     <Using Include="Dispatch.SharedKernel" />
   </ItemGroup>
 

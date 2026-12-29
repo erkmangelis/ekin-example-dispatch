@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -7,20 +6,18 @@ namespace Dispatch.Api.IntegrationTests;
 public sealed class RecordMetadataTests(ApiFactory api)
 {
     [Fact]
-    public async Task Saves_record_who_created_and_who_last_changed_a_note()
+    public async Task Saves_record_who_booked_a_parcel_and_who_last_changed_it()
     {
-        var user = await TestUsers.SignInNewUserAsync(api);
-        var created = await user.Client.PostAsJsonAsync("/v1/notes", new { title = $"Note {Guid.NewGuid():N}" }, TestContext.Current.CancellationToken);
-        var note = (await created.Content.ReadFromJsonAsync<NoteResponse>(TestContext.Current.CancellationToken))!;
-        await user.Client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title = note.Title, content = "Changed" }, TestContext.Current.CancellationToken);
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
 
         await using var scope = api.Services.CreateAsyncScope();
-        var stored = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Notes
+        var stored = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Parcels
             .AsNoTracking()
-            .SingleAsync(row => row.Id == note.Id, TestContext.Current.CancellationToken);
+            .SingleAsync(row => row.Id == parcel.Id, TestContext.Current.CancellationToken);
 
-        Assert.Equal(stored.OwnerId, stored.CreatedBy);
-        Assert.Equal(stored.OwnerId, stored.UpdatedBy);
+        Assert.Equal(company.Shop.Id, stored.CreatedBy);
+        Assert.Equal(company.Dispatcher.Id, stored.UpdatedBy);
         Assert.True(stored.UpdatedAt > stored.CreatedAt);
     }
 }

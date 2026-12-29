@@ -21,8 +21,8 @@
   <ItemGroup>
     <Using Include="Dispatch.Api.Common" />
     <Using Include="Dispatch.Api.Data" />
-    <Using Include="Dispatch.Api.Features.Notes" />
-    <Using Include="Dispatch.Api.Features.Search" />
+    <Using Include="Dispatch.Api.Features.Fleet" />
+    <Using Include="Dispatch.Api.Features.Members" />
     <Using Include="Dispatch.Api.Infrastructure" />
     <Using Include="Dispatch.Api.Infrastructure.Caching" />
     <Using Include="Dispatch.Api.Infrastructure.Idempotency" />
@@ -34,7 +34,6 @@
       The modules' namespaces. MSBuild Using items rather than GlobalUsings.cs: which of them a project
       needs depends on the options, and generated usings are never reported as unused.
     -->
-    <Using Include="Dispatch.Modules.Notes" />
     <Using Include="Dispatch.SharedKernel" />
   </ItemGroup>
 

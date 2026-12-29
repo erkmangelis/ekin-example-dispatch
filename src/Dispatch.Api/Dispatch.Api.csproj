@@ -50,13 +50,15 @@
 
   <ItemGroup>
     <!-- The gRPC contract: messages, the server base class and a client are generated from it on build. -->
-    <Protobuf Include="Features/Grpc/notes.proto" GrpcServices="Both" />
+    <Protobuf Include="Features/Grpc/fleet.proto" GrpcServices="Both" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- The host composes the modules; each module brings the shared kernel with it. -->
-    <ProjectReference Include="../Modules/Notes/Dispatch.Modules.Notes/Dispatch.Modules.Notes.csproj" />
-    <ProjectReference Include="../Modules/Notes/Dispatch.Modules.Notes.Contracts/Dispatch.Modules.Notes.Contracts.csproj" />
+    <ProjectReference Include="../Modules/Fleet/Dispatch.Modules.Fleet/Dispatch.Modules.Fleet.csproj" />
+    <ProjectReference Include="../Modules/Fleet/Dispatch.Modules.Fleet.Contracts/Dispatch.Modules.Fleet.Contracts.csproj" />
+    <ProjectReference Include="../Modules/Parcels/Dispatch.Modules.Parcels/Dispatch.Modules.Parcels.csproj" />
+    <ProjectReference Include="../Modules/Parcels/Dispatch.Modules.Parcels.Contracts/Dispatch.Modules.Parcels.Contracts.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -64,8 +66,10 @@
       The modules' namespaces. MSBuild Using items rather than GlobalUsings.cs: which of them the API
       needs depends on the options, and generated usings are never reported as unused.
     -->
-    <Using Include="Dispatch.Modules.Notes" />
-    <Using Include="Dispatch.Modules.Notes.Contracts" />
+    <Using Include="Dispatch.Modules.Fleet" />
+    <Using Include="Dispatch.Modules.Fleet.Contracts" />
+    <Using Include="Dispatch.Modules.Parcels" />
+    <Using Include="Dispatch.Modules.Parcels.Contracts" />
     <Using Include="Dispatch.SharedKernel" />
   </ItemGroup>
 

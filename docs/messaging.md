@@ -1,64 +1,68 @@
 # Messaging
 
-The API publishes **integration events** (facts other services may react to) over **RabbitMQ**,
-with [Wolverine](https://wolverinefx.net) (MIT). Setup is in
+The parcels and fleet modules publish **integration events** (facts other services may react to)
+over **RabbitMQ**, with [Wolverine](https://wolverinefx.net) (MIT). Setup is in
 `src/Dispatch.Api/Infrastructure/Messaging/MessagingSetup.cs`.
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| Events | `NoteEvents.cs` | `NoteCreated`, `NoteUpdated`, `NoteDeleted`: public records, a contract like the HTTP API |
+| Events | `src/Modules/*/*.Contracts` | `ParcelBooked`, `ParcelAssigned`, `ParcelUnassigned`, `ParcelPickedUp`, `ParcelDelivered`, `ParcelFailed`, `ParcelCancelled`, `DriverShiftStarted`, `DriverShiftEnded`: public records, a contract like the HTTP API |
 | Outbox | app database, schema `wolverine` | events are saved with the change and sent after it commits |
 | Inbox | app database | incoming messages are stored first, so a duplicate is handled once |
-| Workflow | `Features/Notes/NoteFollowUp.cs` | a saga: a note nobody touches for a day is due a follow-up |
+| Reactions | `ParcelEventsHandler`, `FleetEventsHandler` | the fleet's stop list, webhooks and search (through `AppEvents`), notifications |
+| Workflow | `Features/Parcels/PickupWatch.cs` | a saga: a parcel assigned but not picked up in time alerts the depot's dispatchers |
 | Broker | `broker` in `compose.yaml` | RabbitMQ 4.2 with the management UI on http://localhost:15672 |
 
 ## Why an outbox
 
-Saving a note and sending `NoteCreated` are two systems. Without an outbox one can happen without the
-other: the save commits and the app dies before the send, or the send goes out and the save rolls back.
-The note endpoints do both in one database transaction instead:
+Saving a parcel and sending `ParcelAssigned` are two systems. Without an outbox one can happen
+without the other. `ParcelService` does both in one database transaction instead:
 
 ```csharp
 await using var transaction = await outbox.DbContext.Database.BeginTransactionAsync(cancellationToken);
-await store.TryAddAsync(note, cancellationToken);  // the change
-await outbox.PublishAsync(Created(note));          // the event, stored in the same transaction
-await outbox.SaveChangesAndFlushMessagesAsync(cancellationToken); // commit, then send
+// ... the change, checked against ParcelRules and the version ...
+await outbox.PublishAsync(new ParcelAssigned(...));                 // stored in the same transaction
+await outbox.SaveChangesAndFlushMessagesAsync(cancellationToken);   // commit, then send
 ```
 
-After the commit Wolverine sends the event. If RabbitMQ is down it stays in the outbox table and goes
-out when the broker is back; `MessagingTests` stops the broker, creates a note, starts the broker and
-checks the event still arrives. Delivery is **at least once**: a consumer can see an event twice, so
-handlers must be idempotent (the inbox already drops exact duplicates).
+If RabbitMQ is down the event stays in the outbox table and goes out when the broker is back;
+`MessagingTests` stops the broker, assigns a parcel, starts the broker and checks the saga still
+runs. Delivery is **at least once**: handlers are idempotent (the stop list is set, not counted;
+webhooks and notifications run once per message id through `JobIdempotency`).
 
-## The follow-up workflow
+This service also consumes its own events, through its queue bound to its own exchange like any
+other subscriber. That is what makes webhooks and search durable: `AppEvents` on its own is
+in-process and would lose an event if the app stopped right after the save.
 
-`NoteFollowUp` is a saga, a small state machine kept in the database:
+## The pickup watch
 
-1. `NoteCreated` starts it and schedules `FollowUpDue` for `Messaging:FollowUpAfterSeconds` later
-   (a day by default).
-2. `NoteUpdated` or `NoteDeleted` for the same note completes it: no follow-up needed.
-3. If `FollowUpDue` arrives first, it publishes `NoteFollowUpDue`, which `NoteFollowUpDueHandler` logs.
-   Replace the log with the real action, such as an email or a notification.
+`PickupWatch` is a saga, a small state machine kept in the database:
 
-The scheduled message and the saga's state survive restarts of the app and of the broker. With more
-than one instance, Wolverine's database lock makes sure one of them runs scheduled work.
+1. `ParcelAssigned` starts it and schedules `PickupDue` for `Messaging:PickupDueSeconds` later.
+2. `ParcelPickedUp`, `ParcelUnassigned` or `ParcelCancelled` for the same parcel completes it.
+3. If `PickupDue` arrives first, it publishes `PickupOverdue`, and every dispatcher of the depot
+   gets a notification.
+
+Wolverine gives the messages a saga handles **to the saga alone**: a second handler of
+`ParcelAssigned` elsewhere is never called (neither in Wolverine 6's combined mode nor in the
+separated mode). So the watch also does the rest of what those four events mean, by calling
+`ParcelEventsHandler.OnAsync`, and `MessagingSetup` calls `AssertNoCombinedHandlers()` so a second
+handler of any message fails at startup instead of being skipped.
 
 ## Order
 
-The service's queue is handled one message at a time (`.Sequential()` in `MessagingSetup`), so a
-note's events arrive at the saga in the order they were published. In parallel, `NoteUpdated` could be
-handled before `NoteCreated` had started the saga, and the note would wrongly come due. If you add
-handlers that do not care about order and need more throughput, give them their own queue and raise
-its parallelism there.
+The service's queue is handled one message at a time (`.Sequential()`), so a parcel's
+`ParcelUnassigned` is never handled after the `ParcelAssigned` that followed it (a reassignment
+publishes both in one transaction).
 
-## Add an event or a consumer
+## Writing a handler
 
-- **Publish**: add a record next to the others, publish it through `IDbContextOutbox` in the same
-  transaction as the change, and route it in `MessagingSetup` with `PublishMessage<T>().ToRabbitExchange(...)`.
-- **Consume**: add a public class with a `Handle(TEvent message)` method. Wolverine finds it; there
-  is no interface to implement. Take what you need as more parameters (services, `CancellationToken`).
-- **Another service's events**: bind this service's queue to that service's exchange with another
-  `BindExchange(...)`, or listen to another queue.
+- A public class whose name ends in `Handler` exactly (Wolverine finds no other name; it only logs
+  a warning), with a public `Handle(TEvent message, ...)` method.
+- Wolverine generates code that calls it from an assembly of its own, which sees only public types,
+  and it refuses `IServiceProvider` as a parameter. The app's services are internal, so a handler
+  takes `IServiceScopeFactory` and resolves them in `MessageScope.RunAsync`.
+- The code analyzers forbid a class name ending in `EventHandler` (CA1711), hence `ParcelEventsHandler`.
 
 Change events like an HTTP API: add fields, never rename or remove one, and publish a new event type
 for a breaking change, because other services deploy on their own schedule.
@@ -69,7 +73,7 @@ for a breaking change, because other services deploy on their own schedule.
 | --- | --- | --- |
 | `ConnectionStrings:Messaging` | none | `amqp://user:password@host:5672`; compose sets it from `RABBITMQ_PASSWORD` |
 | `Messaging:AutoProvision` | `true` | create the exchange and queue at startup; turn off where operations owns the broker |
-| `Messaging:FollowUpAfterSeconds` | `86400` | how long a note may sit untouched before it is due a follow-up |
+| `Messaging:PickupDueSeconds` | `2700` | how long an assigned parcel may wait at the shop before dispatchers hear about it |
 
 ## Generated code
 
@@ -79,8 +83,14 @@ code ahead of time: end `Program.cs` with `return await app.RunJasperFxCommands(
 `dotnet run --project src/Dispatch.Api -- codegen write`, commit the `Internal/Generated` folder and set
 `options.CodeGeneration.TypeLoadMode = TypeLoadMode.Static`. Regenerate whenever a handler changes.
 
+## The worker has no bus
+
+`Dispatch.Worker` runs Hangfire jobs and has no Wolverine. Work that publishes an event (ending
+the shift of a driver whose phone went quiet) therefore runs in the API, as a `ScopedBackgroundLoop`
+with a distributed lock (`SilentShiftsLoop`), not as a job.
+
 ## Tests
 
-`tests/Dispatch.Api.IntegrationTests/Messaging` starts a RabbitMQ container and runs a real flow:
-a note comes due, a changed note does not, and an event waits out a broker restart in the outbox.
-The tests shorten the follow-up to a few seconds.
+`tests/Dispatch.Api.IntegrationTests/Messaging` starts a RabbitMQ container and runs real flows:
+a parcel nobody picks up alerts the dispatcher, a picked-up one does not, the stop list follows the
+events, and an event waits out a broker stop in the outbox. The tests shorten the wait to seconds.

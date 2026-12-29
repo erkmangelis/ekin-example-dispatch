@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,7 +10,7 @@ internal static class SearchEndpoints
         var services = builder.Services.AddSearchIndexing();
         services.AddSingleton<SearchRebuild>();
         services.AddHostedService<SearchStartup>();
-        services.AddScoped<INoteSearch, MeilisearchNoteSearch>();
+        services.AddScoped<IParcelSearch, MeilisearchParcelSearch>();
         services.AddScoped<MeilisearchSync>();
         services.AddHostedService<MeilisearchSyncLoop>();
 
@@ -25,8 +24,8 @@ internal static class SearchEndpoints
     }
 
     /// <summary>
-    /// What keeps the search table in step with the notes, and nothing more: for any process that
-    /// changes notes, such as the worker running an import.
+    /// What keeps the search table in step with the parcels, and nothing more: for any process that
+    /// changes parcels.
     /// </summary>
     public static IServiceCollection AddSearchIndexing(this IServiceCollection services)
     {
@@ -41,32 +40,13 @@ internal static class SearchEndpoints
         return services;
     }
 
-    /// <summary>Search inside the notes group, so it shares its organization and version handling.</summary>
-    public static RouteGroupBuilder MapNoteSearchEndpoints(this RouteGroupBuilder notes)
-    {
-        notes.MapGet("/search", SearchAsync).RequireAuthorization(NotePolicies.Read)
-            .WithName("SearchNotes").WithSummary("Search your notes by their words, best match first");
-        return notes;
-    }
-
     public static RouteGroupBuilder MapSearchAdminEndpoints(this IEndpointRouteBuilder admin)
     {
         var search = admin.MapGroup("/search").RequirePermission(Permissions.SearchManage);
         search.MapGet("/", StatusAsync).WithName("GetSearchStatus").WithSummary("How many rows the search table holds, and what is still to be indexed");
-        search.MapPost("/rebuild", RebuildAsync).WithName("RebuildSearch").WithSummary("Refill the search table from the notes");
+        search.MapPost("/rebuild", RebuildAsync).WithName("RebuildSearch").WithSummary("Refill the search table from the parcels");
         search.MapPost("/reindex", ReindexAsync).WithName("ReindexSearch").WithSummary("Build a fresh Meilisearch index from the search table and swap it in");
         return search;
-    }
-
-    private static async Task<Ok<PageSlice<NoteSearchHit>>> SearchAsync(
-        [AsParameters] NoteSearchQuery query,
-        INoteSearch search,
-        ClaimsPrincipal user,
-        CancellationToken cancellationToken)
-    {
-        // Like the note list: a caller searches their own notes only.
-        var hits = await search.SearchAsync(query.Q!, user.GetUserId(), query.PageNumber, query.PageLength, cancellationToken);
-        return TypedResults.Ok(hits);
     }
 
     private static async Task<Ok<SearchStatus>> StatusAsync(SearchDbContext db, MeilisearchClient client, CancellationToken cancellationToken)

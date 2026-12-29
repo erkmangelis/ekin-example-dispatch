@@ -193,15 +193,19 @@ internal sealed record MeilisearchFormatted(string? Body);
 /// search is filtered on the server by organization and owner; Meilisearch is never exposed to
 /// clients, so its key never leaves the API.
 /// </summary>
-internal sealed class MeilisearchNoteSearch(MeilisearchClient client) : INoteSearch
+internal sealed class MeilisearchParcelSearch(MeilisearchClient client) : IParcelSearch
 {
     private static readonly string[] _retrieve = ["id", "title", "updatedAt"];
     private static readonly string[] _body = ["body"];
 
-    public async Task<PageSlice<NoteSearchHit>> SearchAsync(string text, string? ownerId, int page, int pageSize, CancellationToken cancellationToken)
+    public async Task<PageSlice<ParcelSearchHit>> SearchAsync(string text, Guid depotId, Guid? shopId, int page, int pageSize, CancellationToken cancellationToken)
     {
-        List<string> filter = [$"kind = {MeilisearchClient.Quote(SearchKinds.Note)}"];
-        filter.Add(ownerId is null ? "ownerId IS NULL" : $"ownerId = {MeilisearchClient.Quote(ownerId)}");
+        // The search table's organization is the parcel's depot and its owner the shop (see SearchIndexer).
+        List<string> filter = [$"kind = {MeilisearchClient.Quote(SearchKinds.Parcel)}", $"organizationId = {MeilisearchClient.Quote(depotId)}"];
+        if (shopId is { } shop)
+        {
+            filter.Add($"ownerId = {MeilisearchClient.Quote(shop.ToString("D", CultureInfo.InvariantCulture))}");
+        }
 
         var response = await client.SearchAsync(client.IndexName, new
         {
@@ -219,9 +223,9 @@ internal sealed class MeilisearchNoteSearch(MeilisearchClient client) : INoteSea
         }, cancellationToken);
 
         var hits = (response?.Hits ?? [])
-            .Select(hit => new NoteSearchHit(hit.Id, hit.Title, SearchHighlight.ToHtml(hit.Formatted?.Body), hit.RankingScore, DateTimeOffset.FromUnixTimeMilliseconds(hit.UpdatedAt)))
+            .Select(hit => new ParcelSearchHit(hit.Id, hit.Title, SearchHighlight.ToHtml(hit.Formatted?.Body), hit.RankingScore, DateTimeOffset.FromUnixTimeMilliseconds(hit.UpdatedAt)))
             .ToList();
-        return PageSlice<NoteSearchHit>.FromOneExtra(hits, page, pageSize);
+        return PageSlice<ParcelSearchHit>.FromOneExtra(hits, page, pageSize);
     }
 }
 

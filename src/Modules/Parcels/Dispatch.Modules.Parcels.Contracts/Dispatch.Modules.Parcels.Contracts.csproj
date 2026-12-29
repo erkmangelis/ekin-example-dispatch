@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The parcels module's public contract: the integration events it publishes and the few values other
+    modules may ask it for. Another module, or another service, references this project and never the
+    module itself. It holds only public records and references nothing.
+  -->
+
+</Project>

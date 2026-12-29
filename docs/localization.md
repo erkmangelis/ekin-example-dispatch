@@ -5,7 +5,7 @@ The API answers in the language the client asks for with `Accept-Language`, from
 `Content-Language` on the response says which one it got.
 
 ```http
-GET /v1/notes/00000000-0000-0000-0000-000000000000
+GET /v1/shop/parcels/00000000-0000-0000-0000-000000000000
 Accept-Language: tr-TR,tr;q=0.9
 
 HTTP/1.1 404 Not Found
@@ -16,14 +16,14 @@ Content-Language: tr
 ## What is translated
 
 Problem responses: their `title`, their `detail` and every validation error. That covers what the
-framework writes ("Not Found", "The Title field is required.") and what features write
-("A note with this title already exists.").
+framework writes ("Not Found", "The RecipientName field is required.") and what features write
+("The parcel changed since you read it. Read it again and retry.").
 
 Code keeps writing English. `Localization.Translate`, run on every problem response, looks the
 English text up in `src/Dispatch.Api/Resources/Messages.resx` and swaps in the caller's language
 from `Messages.<language>.resx`. Placeholders work like `string.Format`: the English entry
-`The {0} field is required.` matches `The Title field is required.`, and the Turkish entry
-`{0} alanı zorunludur.` becomes `Title alanı zorunludur.`. Text without an entry stays English.
+`The {0} field is required.` matches `The RecipientName field is required.`, and the Turkish entry
+`{0} alanı zorunludur.` becomes `RecipientName alanı zorunludur.`. Text without an entry stays English.
 
 ## Add a message
 

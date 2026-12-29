@@ -33,7 +33,17 @@ internal static class DatabaseSetup
     public static TBuilder UseAppDatabase<TBuilder>(this TBuilder options, string? connectionString, string? migrationsHistoryTable = null)
         where TBuilder : DbContextOptionsBuilder
     {
-        options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable(migrationsHistoryTable ?? "__EFMigrationsHistory"));
+        options.UseNpgsql(connectionString, npgsql =>
+        {
+            npgsql.MigrationsHistoryTable(migrationsHistoryTable ?? "__EFMigrationsHistory");
+            if (migrationsHistoryTable is null)
+            {
+                // NetTopologySuite maps Point to PostGIS geography and translates Distance to SQL, for the
+                // fleet's and parcels' positions, which live in the app's context with the outbox. Only
+                // there: the plugin adds the postgis extension to every model it is used in.
+                npgsql.UseNetTopologySuite();
+            }
+        });
         return options;
     }
 

@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+// The drivers' phones. A public contract: add fields with new numbers, never renumber or reuse one
+// (mark removed ones reserved), and put a breaking change in a new package (fleet.v2). See docs/grpc.md.
+package fleet.v1;
+
+option csharp_namespace = "Dispatch.Api.Features.Grpc.V1";
+
+import "google/protobuf/timestamp.proto";
+
+// Positions from a driver's phone, signed in as the driver (a bearer token in the authorization header).
+service Positions {
+  // One long call per shift: the phone streams a position every few seconds, and the server answers
+  // once the phone closes the stream. A dropped connection loses nothing already sent; the phone
+  // opens a new stream and goes on.
+  rpc Stream (stream Position) returns (StreamSummary);
+
+  // A single position, for phones that cannot hold a stream open.
+  rpc Report (Position) returns (ReportReply);
+}
+
+message Position {
+  double latitude = 1;
+  double longitude = 2;
+  // Metres per second, when known.
+  optional double speed = 3;
+  // When the phone took it; unset means now.
+  google.protobuf.Timestamp recorded_at = 4;
+}
+
+message StreamSummary {
+  // Positions kept.
+  int32 stored = 1;
+  // Positions ignored: too soon after the previous one, or not plausible.
+  int32 ignored = 2;
+}
+
+message ReportReply {
+  bool stored = 1;
+}
