@@ -1,76 +1,59 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Dispatch.Api.IntegrationTests.Caching;
 
-public sealed class CachingTests(ApiFactory api) : IAsyncLifetime
+/// <summary>The public tracking page reads through HybridCache (Valkey as the shared level); OpenAPI is output cached.</summary>
+public sealed class CachingTests(ApiFactory api)
 {
-    private HttpClient _client = null!;
-
-    public async ValueTask InitializeAsync() => _client = (await TestUsers.SignInNewUserAsync(api)).Client;
-
-    public ValueTask DisposeAsync()
-    {
-        _client.Dispose();
-        return ValueTask.CompletedTask;
-    }
-
     [Fact]
-    public async Task A_read_note_is_served_from_the_cache()
+    public async Task A_tracked_parcel_is_served_from_the_cache()
     {
-        var note = await CreateAsync();
-        await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.BookAsync();
+        using var visitor = api.CreateClient();
+        await visitor.GetFromJsonAsync<TrackingResponse>(TrackingPath(parcel), TestContext.Current.CancellationToken);
 
-        // Changed behind the endpoints' back, so nothing removes the cached copy.
+        // Changed behind the service's back, so nothing removes the cached copy.
         await using (var scope = api.Services.CreateAsyncScope())
         {
-            var store = scope.ServiceProvider.GetRequiredService<INoteStore>();
-            var stored = await store.FindAsync(note.Id, TestContext.Current.CancellationToken);
-            stored!.Title = $"Changed {Guid.NewGuid():N}";
-            Assert.Equal(NoteSaveResult.Saved, await store.TryUpdateAsync(stored, TestContext.Current.CancellationToken));
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Parcels.Where(row => row.Id == parcel.Id)
+                .ExecuteUpdateAsync(update => update.SetProperty(row => row.RecipientName, "Changed behind its back"), TestContext.Current.CancellationToken);
         }
 
-        var read = await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-        Assert.Equal(note.Title, read!.Title);
+        var read = await visitor.GetFromJsonAsync<TrackingResponse>(TrackingPath(parcel), TestContext.Current.CancellationToken);
+        Assert.Equal(parcel.RecipientName, read!.RecipientName);
     }
 
     [Fact]
-    public async Task An_update_through_the_api_is_read_back_at_once()
+    public async Task A_change_through_the_service_is_tracked_at_once()
     {
-        var note = await CreateAsync();
-        await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-        var title = $"Updated {Guid.NewGuid():N}";
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.BookAsync();
+        using var visitor = api.CreateClient();
+        await visitor.GetFromJsonAsync<TrackingResponse>(TrackingPath(parcel), TestContext.Current.CancellationToken);
 
-        var updated = await _client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title, version = note.Version }, TestContext.Current.CancellationToken);
-        updated.EnsureSuccessStatusCode();
+        (await company.Shop.Client.PostAsync($"/v1/shop/parcels/{parcel.Id}/cancel", null, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
 
-        var read = await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-        Assert.Equal(title, read!.Title);
+        var read = await visitor.GetFromJsonAsync<TrackingResponse>(TrackingPath(parcel), TestContext.Current.CancellationToken);
+        Assert.Equal("Cancelled", read!.Status);
     }
 
     [Fact]
-    public async Task A_deleted_note_is_not_served_from_the_cache()
+    public async Task A_cached_answer_still_needs_the_right_key()
     {
-        var note = await CreateAsync();
-        await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.BookAsync();
+        using var visitor = api.CreateClient();
+        await visitor.GetFromJsonAsync<TrackingResponse>(TrackingPath(parcel), TestContext.Current.CancellationToken);
 
-        (await _client.DeleteAsync($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        var wrongKey = await visitor.GetAsync($"/v1/track/{parcel.TrackingCode}?key=AAAAAAAAAAAAAAAAAAAAAA", TestContext.Current.CancellationToken);
+        var noKey = await visitor.GetAsync($"/v1/track/{parcel.TrackingCode}", TestContext.Current.CancellationToken);
 
-        var response = await _client.GetAsync($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task A_cached_note_stays_hidden_from_other_users()
-    {
-        var note = await CreateAsync();
-        await _client.GetFromJsonAsync<NoteResponse>($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-        using var other = (await TestUsers.SignInNewUserAsync(api)).Client;
-
-        var response = await other.GetAsync($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, wrongKey.StatusCode);
+        Assert.NotEqual(HttpStatusCode.OK, noKey.StatusCode);
     }
 
     [Fact]
@@ -89,10 +72,10 @@ public sealed class CachingTests(ApiFactory api) : IAsyncLifetime
         Assert.Equal(await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), await second.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
-    private async Task<NoteResponse> CreateAsync()
+    /// <summary>The API path behind the parcel's tracking link: the same code and key.</summary>
+    internal static string TrackingPath(ParcelResponse parcel)
     {
-        var created = await _client.PostAsJsonAsync("/v1/notes", new { title = $"Cached {Guid.NewGuid():N}" }, TestContext.Current.CancellationToken);
-        created.EnsureSuccessStatusCode();
-        return (await created.Content.ReadFromJsonAsync<NoteResponse>(TestContext.Current.CancellationToken))!;
+        var link = new Uri(parcel.TrackingUrl);
+        return $"/v1/track/{parcel.TrackingCode}{link.Query}";
     }
 }

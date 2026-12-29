@@ -11,7 +11,7 @@ public sealed class PermissionTests(ApiFactory api)
     {
         using var anonymous = api.CreateClient();
 
-        var response = await anonymous.GetAsync("/v1/admin/notes", TestContext.Current.CancellationToken);
+        var response = await anonymous.GetAsync("/v1/admin/depots", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -21,24 +21,32 @@ public sealed class PermissionTests(ApiFactory api)
     {
         var member = await TestUsers.SignInNewUserAsync(api);
 
-        var response = await member.Client.GetAsync("/v1/admin/notes", TestContext.Current.CancellationToken);
+        var response = await member.Client.GetAsync("/v1/admin/depots", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         member.Client.Dispose();
     }
 
     [Fact]
-    public async Task An_auditor_reads_everyones_notes()
+    public async Task An_auditor_cannot_change_the_company()
     {
-        var author = await TestUsers.SignInNewUserAsync(api);
-        var title = $"Seen by audit {Guid.NewGuid():N}";
-        await author.Client.PostAsJsonAsync("/v1/notes", new { title }, TestContext.Current.CancellationToken);
         var auditor = await TestUsers.SignInNewUserAsync(api, Roles.Auditor);
 
-        var page = await auditor.Client.GetFromJsonAsync<PagedResult<AdminNoteResponse>>("/v1/admin/notes?pageSize=100", TestContext.Current.CancellationToken);
+        var response = await auditor.Client.PostAsJsonAsync("/v1/admin/depots", new { name = "Nope", address = "Nowhere 1", latitude = 52.0, longitude = 4.0, timeZone = "Europe/Amsterdam" }, TestContext.Current.CancellationToken);
 
-        Assert.Contains(page!.Items, note => note.Title == title);
-        author.Client.Dispose();
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         auditor.Client.Dispose();
+    }
+
+    [Fact]
+    public async Task An_admin_lists_every_depot()
+    {
+        using var company = await TestCompany.CreateAsync(api);
+        var admin = await TestUsers.SignInNewUserAsync(api, Roles.Admin);
+
+        var depots = await admin.Client.GetFromJsonAsync<List<DepotResponse>>("/v1/admin/depots", TestContext.Current.CancellationToken);
+
+        Assert.Contains(depots!, depot => depot.Id == company.DepotId);
+        admin.Client.Dispose();
     }
 }

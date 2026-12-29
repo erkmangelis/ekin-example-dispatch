@@ -121,7 +121,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("Search:Meilisearch:Key", MeilisearchKey);
         builder.UseSetting("Search:Meilisearch:SyncIntervalSeconds", "1");
         builder.UseSetting("ConnectionStrings:Messaging", $"amqp://{RabbitMqBuilder.DefaultUsername}:{RabbitMqBuilder.DefaultPassword}@127.0.0.1:{_brokerPort}");
-        builder.UseSetting("Messaging:FollowUpAfterSeconds", MessagingTests.FollowUpAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        builder.UseSetting("Messaging:PickupDueSeconds", MessagingTests.PickupDueSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        builder.UseSetting("Tracking:LinkKey", "test-only-key-for-tracking-links-0123456789");
+        builder.UseSetting("Tracking:PublicBaseUrl", "https://dispatch.example.test");
         builder.UseSetting("Jobs:MaxAttempts", "2");
         builder.UseSetting("Jobs:RetryDelaySeconds", "0");
         builder.UseSetting("Jobs:Dashboard", "true");

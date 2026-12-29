@@ -5,86 +5,86 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Dispatch.Api.IntegrationTests;
 
+/// <summary>Who changed the company's setup (depots, dispatchers, shops) is kept in the audit history.</summary>
 public sealed class AuditTests(ApiFactory api) : IAsyncLifetime
 {
-    private TestUser _user = null!;
+    private TestUser _admin = null!;
 
-    public async ValueTask InitializeAsync() => _user = await TestUsers.SignInNewUserAsync(api);
+    public async ValueTask InitializeAsync() => _admin = await TestUsers.SignInNewUserAsync(api, Roles.Admin);
 
     public ValueTask DisposeAsync()
     {
-        _user.Client.Dispose();
+        _admin.Client.Dispose();
         return ValueTask.CompletedTask;
     }
 
-    private HttpClient Client => _user.Client;
-
     [Fact]
-    public async Task A_notes_history_records_each_change_with_its_values_before_and_after()
+    public async Task Opening_a_depot_records_who_did_it_and_its_place_as_text()
     {
-        var note = await CreateAsync();
-        var title = $"Renamed {Guid.NewGuid():N}";
-        await Client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title, content = note.Content }, TestContext.Current.CancellationToken);
-        // Saving the same values again changes nothing, so it is not recorded.
-        await Client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title, content = note.Content }, TestContext.Current.CancellationToken);
-
-        var history = await Client.GetFromJsonAsync<PagedResult<AuditEntryResponse>>($"/v1/notes/{note.Id}/history", TestContext.Current.CancellationToken);
-
-        Assert.NotNull(history);
-        Assert.Equal(["Updated", "Created"], history.Items.Select(entry => entry.Action));
-        var renamed = history.Items[0].Changes.GetProperty("Title");
-        Assert.Equal((note.Title, title), (renamed.GetProperty("from").GetString(), renamed.GetProperty("to").GetString()));
-        Assert.False(history.Items[0].Changes.TryGetProperty("Content", out _));
-        Assert.Equal(note.Title, history.Items[1].Changes.GetProperty("Title").GetProperty("to").GetString());
-        Assert.All(history.Items, entry => Assert.NotNull(entry.ActorId));
-    }
-
-    [Fact]
-    public async Task A_deleted_note_stays_in_the_database_but_no_query_returns_it()
-    {
-        var note = await CreateAsync();
-
-        await Client.DeleteAsync($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
+        var depot = await CreateDepotAsync();
 
         await using var scope = api.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        Assert.False(await db.Notes.AnyAsync(row => row.Id == note.Id, TestContext.Current.CancellationToken));
-        var stored = await db.Notes.IgnoreQueryFilters([SoftDelete.Filter])
-            .SingleAsync(row => row.Id == note.Id, TestContext.Current.CancellationToken);
-        Assert.NotNull(stored.DeletedAt);
-        Assert.Equal(stored.OwnerId, stored.DeletedBy);
-        var actions = await db.AuditEntries
-            .Where(entry => entry.EntityType == nameof(Note) && entry.EntityId == note.Id.ToString())
-            .Select(entry => entry.Action)
-            .ToListAsync(TestContext.Current.CancellationToken);
-        Assert.Equal([AuditAction.Created, AuditAction.Deleted], actions.Order());
-        var history = await Client.GetAsync($"/v1/notes/{note.Id}/history", TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.NotFound, history.StatusCode);
+        var entry = await scope.ServiceProvider.GetRequiredService<AppDbContext>().AuditEntries
+            .SingleAsync(row => row.EntityType == nameof(Depot) && row.EntityId == depot.ToString(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(AuditAction.Created, entry.Action);
+        Assert.Equal(_admin.Id, entry.ActorId);
+        Assert.Contains("POINT (4.8566 52.3866)", entry.Changes, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Auditors_read_the_whole_history_and_other_users_cannot()
+    public async Task Adding_a_dispatcher_is_audited_and_adding_a_driver_is_not()
     {
-        var note = await CreateAsync();
-        await Client.DeleteAsync($"/v1/notes/{note.Id}", TestContext.Current.CancellationToken);
+        var depot = await CreateDepotAsync();
+        var dispatcher = await AddMemberAsync(depot, "dispatcher");
+        var driver = await AddMemberAsync(depot, "driver");
         var auditor = await TestUsers.SignInNewUserAsync(api, Roles.Auditor);
 
-        var entries = await auditor.Client.GetFromJsonAsync<PagedResult<AdminAuditEntryResponse>>(
-            $"/v1/admin/audit?entityType=Note&entityId={note.Id}",
-            TestContext.Current.CancellationToken);
-        var forbidden = await Client.GetAsync("/v1/admin/audit", TestContext.Current.CancellationToken);
-        var otherHistory = await auditor.Client.GetAsync($"/v1/notes/{note.Id}/history", TestContext.Current.CancellationToken);
+        var dispatchers = await auditor.Client.GetFromJsonAsync<PagedResult<AdminAuditEntryResponse>>(
+            $"/v1/admin/audit?entityType=Dispatcher&entityId={dispatcher}", TestContext.Current.CancellationToken);
+        var drivers = await auditor.Client.GetFromJsonAsync<PagedResult<AdminAuditEntryResponse>>(
+            $"/v1/admin/audit?entityType=Driver&entityId={driver}", TestContext.Current.CancellationToken);
 
-        Assert.NotNull(entries);
-        Assert.Equal(["Deleted", "Created"], entries.Items.Select(entry => entry.Action));
-        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, otherHistory.StatusCode);
+        Assert.Equal(["Created"], dispatchers!.Items.Select(entry => entry.Action));
+        Assert.Empty(drivers!.Items);
+        auditor.Client.Dispose();
     }
 
-    private async Task<NoteResponse> CreateAsync()
+    [Fact]
+    public async Task Only_auditors_and_admins_read_the_history()
     {
-        var response = await Client.PostAsJsonAsync("/v1/notes", new { title = $"Note {Guid.NewGuid():N}", content = "Milk" }, TestContext.Current.CancellationToken);
+        var user = await TestUsers.SignInNewUserAsync(api);
+
+        var forbidden = await user.Client.GetAsync("/v1/admin/audit", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        user.Client.Dispose();
+    }
+
+    private async Task<Guid> CreateDepotAsync()
+    {
+        var response = await _admin.Client.PostAsJsonAsync("/v1/admin/depots", new
+        {
+            name = $"Depot {Guid.NewGuid():N}"[..20],
+            address = "Contactweg 40, Amsterdam",
+            latitude = 52.3866,
+            longitude = 4.8566,
+            timeZone = "Europe/Amsterdam",
+        }, TestContext.Current.CancellationToken);
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<NoteResponse>(TestContext.Current.CancellationToken))!;
+        return (await response.Content.ReadFromJsonAsync<DepotResponse>(TestContext.Current.CancellationToken))!.Id;
+    }
+
+    private async Task<Guid> AddMemberAsync(Guid depot, string role)
+    {
+        var response = await _admin.Client.PostAsJsonAsync($"/v1/admin/depots/{depot}/members", new
+        {
+            role,
+            name = "Robin de Wit",
+            email = $"{role}-{Guid.NewGuid():N}@example.test",
+            vehicle = "Bike",
+        }, TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<AddedMember>(TestContext.Current.CancellationToken))!.Id;
     }
 }

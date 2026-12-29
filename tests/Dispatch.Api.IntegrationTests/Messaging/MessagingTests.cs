@@ -3,57 +3,64 @@ using System.Net.Http.Json;
 namespace Dispatch.Api.IntegrationTests.Messaging;
 
 /// <summary>
-/// Integration events through RabbitMQ, the transactional outbox and the follow-up saga. One class,
+/// Integration events through RabbitMQ, the transactional outbox and the pickup saga. One class,
 /// so its tests run one after another: one of them stops the broker.
 /// </summary>
-public sealed class MessagingTests(ApiFactory api) : IAsyncLifetime
+public sealed class MessagingTests(ApiFactory api)
 {
-    /// <summary>How long the tests' follow-up saga waits, set in <see cref="ApiFactory"/>.</summary>
-    internal const int FollowUpAfterSeconds = 3;
+    /// <summary>How long the tests' pickup watch waits, set in <see cref="ApiFactory"/>.</summary>
+    internal const int PickupDueSeconds = 3;
 
-    private HttpClient _client = null!;
-
-    public async ValueTask InitializeAsync() => _client = (await TestUsers.SignInNewUserAsync(api)).Client;
-
-    public ValueTask DisposeAsync()
+    [Fact]
+    public async Task A_parcel_nobody_picks_up_in_time_tells_the_dispatcher()
     {
-        _client.Dispose();
-        return ValueTask.CompletedTask;
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
+
+        // ParcelAssigned went out through the broker and came back to start the saga, whose timer then ran out.
+        var overdue = await Eventually.HoldsAsync(() => OverdueAsync(company, parcel), found => found.Count > 0);
+        Assert.Single(overdue);
     }
 
     [Fact]
-    public async Task A_note_nobody_comes_back_to_comes_due_for_a_follow_up()
+    public async Task A_parcel_picked_up_in_time_ends_the_watch()
     {
-        var note = await CreateAsync();
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
+        var picked = await company.NearDriver.Client.PostAsync($"/v1/driver/parcels/{parcel.Id}/pickup", null, TestContext.Current.CancellationToken);
+        picked.EnsureSuccessStatusCode();
 
-        // NoteCreated went out through the broker and came back to start the saga, whose timer then ran out.
-        await Eventually.HoldsAsync(() => Task.FromResult(IsDue(note.Id)), due => due);
+        // A parcel assigned after it comes due first, so by then this one's timer has run out too.
+        var later = await company.AssignAsync(await company.BookAsync("Bram Hendriks"), company.FarDriverId);
+        await Eventually.HoldsAsync(() => OverdueAsync(company, later), found => found.Count > 0);
+        Assert.Empty(await OverdueAsync(company, parcel));
     }
 
     [Fact]
-    public async Task A_note_that_changes_in_time_needs_no_follow_up()
+    public async Task The_drivers_stop_list_follows_the_parcels_events()
     {
-        var note = await CreateAsync();
-        var updated = await _client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title = $"Changed {Guid.NewGuid():N}", version = note.Version }, TestContext.Current.CancellationToken);
-        updated.EnsureSuccessStatusCode();
+        using var company = await TestCompany.CreateAsync(api);
+        var parcel = await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
 
-        // A note created after it comes due first, so by then this one's timer has run out too.
-        var later = await CreateAsync();
-        await Eventually.HoldsAsync(() => Task.FromResult(IsDue(later.Id)), due => due);
-        Assert.False(IsDue(note.Id));
+        await Eventually.HoldsAsync(() => OpenStopsAsync(company, company.NearDriverId), stops => stops == 1);
+        var moved = await company.AssignAsync(parcel, company.FarDriverId);
+        await Eventually.HoldsAsync(() => OpenStopsAsync(company, company.FarDriverId), stops => stops == 1);
+        Assert.Equal(0, await OpenStopsAsync(company, company.NearDriverId));
+        Assert.Equal(company.FarDriverId, moved.DriverId);
     }
 
     [Fact]
     public async Task An_event_waits_in_the_outbox_while_the_broker_is_down()
     {
+        using var company = await TestCompany.CreateAsync(api);
         await api.Broker.StopAsync(TestContext.Current.CancellationToken);
-        NoteResponse note;
+        ParcelResponse parcel;
         try
         {
-            // The API keeps working: the event is saved with the note and waits to be sent.
-            note = await CreateAsync();
-            await Task.Delay(TimeSpan.FromSeconds(FollowUpAfterSeconds + 1), TestContext.Current.CancellationToken);
-            Assert.False(IsDue(note.Id));
+            // The API keeps working: the event is saved with the parcel and waits to be sent.
+            parcel = await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
+            await Task.Delay(TimeSpan.FromSeconds(PickupDueSeconds + 1), TestContext.Current.CancellationToken);
+            Assert.Empty(await OverdueAsync(company, parcel));
         }
         finally
         {
@@ -61,16 +68,15 @@ public sealed class MessagingTests(ApiFactory api) : IAsyncLifetime
         }
 
         // Once the broker is back, the outbox sends it and the saga runs as usual.
-        await Eventually.HoldsAsync(() => Task.FromResult(IsDue(note.Id)), due => due);
+        await Eventually.HoldsAsync(() => OverdueAsync(company, parcel), found => found.Count > 0);
     }
 
-    private bool IsDue(Guid noteId) =>
-        api.Logs.GetSnapshot().Any(record => record.Message == $"Note {noteId} is due a follow-up");
+    private static async Task<List<NotificationResponse>> OverdueAsync(TestCompany company, ParcelResponse parcel) =>
+        [.. (await TestCompany.NotificationsAsync(company.Dispatcher, NotificationTypes.PickupOverdue)).Where(notification => notification.Title.Contains(parcel.TrackingCode, StringComparison.Ordinal))];
 
-    private async Task<NoteResponse> CreateAsync()
+    private static async Task<int> OpenStopsAsync(TestCompany company, Guid driverId)
     {
-        var response = await _client.PostAsJsonAsync("/v1/notes", new { title = $"Messaging {Guid.NewGuid():N}" }, TestContext.Current.CancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<NoteResponse>(TestContext.Current.CancellationToken))!;
+        var drivers = await company.Dispatcher.Client.GetFromJsonAsync<List<DriverResponse>>("/v1/dispatch/drivers", TestContext.Current.CancellationToken);
+        return drivers!.Single(driver => driver.Id == driverId).OpenStops;
     }
 }

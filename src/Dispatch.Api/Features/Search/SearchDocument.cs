@@ -3,10 +3,10 @@ using Microsoft.EntityFrameworkCore;
 namespace Dispatch.Api.Features.Search;
 
 /// <summary>
-/// One searchable record: a copy of what search needs from a note (its text, and who may see it),
-/// kept up to date by <see cref="SearchIndexer"/> as notes change. Search reads this table, never the
-/// notes, so another kind of record joins search by writing rows here with its own
-/// <see cref="Kind"/>, and the notes table needs no search columns or indexes.
+/// One searchable record: a copy of what search needs from a parcel (its text, and who may see it),
+/// kept up to date by <see cref="SearchIndexer"/> as parcels change. Search reads this table, never the
+/// parcels, so another kind of record joins search by writing rows here with its own
+/// <see cref="Kind"/>, and the parcels table needs no search columns or indexes.
 /// </summary>
 internal sealed class SearchDocument : IOutboxItem
 {
@@ -20,10 +20,10 @@ internal sealed class SearchDocument : IOutboxItem
     /// <summary>What kind of record it is, from <see cref="SearchKinds"/>.</summary>
     public required string Kind { get; init; }
 
-    /// <summary>The organization that owns the record, or null without organizations.</summary>
+    /// <summary>The scope every search filters by first: here the parcel's depot (the template's name for it is organization).</summary>
     public Guid? OrganizationId { get; set; }
 
-    /// <summary>The only user who may find it, or null when everyone who may search the organization may.</summary>
+    /// <summary>Narrows a search further: here the parcel's shop id, so a shop could search only its own.</summary>
     public string? OwnerId { get; set; }
 
     public required string Title { get; set; }
@@ -53,7 +53,7 @@ internal sealed class SearchDocument : IOutboxItem
 /// <summary>The kinds of record in the search table. Add one when another feature joins search.</summary>
 internal static class SearchKinds
 {
-    public const string Note = "note";
+    public const string Parcel = "parcel";
 }
 
 /// <summary>The search table. A context of its own, with its own migrations (see <see cref="ModuleDatabase"/>).</summary>

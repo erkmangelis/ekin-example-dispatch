@@ -7,20 +7,27 @@ namespace Dispatch.Api.Features.Search;
 internal sealed record SearchEntry(Guid Id, string Kind, Guid? OrganizationId, string? OwnerId, string Title, string? Body);
 
 /// <summary>
-/// Keeps the search table in step with the notes: every note change the app publishes (see
-/// <see cref="AppEvents"/>) updates the note's row. It runs after the note is saved, so a failure
-/// here never loses the note; it leaves the row behind, until the next change or a rebuild
-/// (<see cref="SearchRebuild"/>) puts it right.
+/// Keeps the search table in step with the parcels: every parcel event (see <see cref="ParcelEventsHandler"/>,
+/// which hands them to <see cref="AppEvents"/>) updates the parcel's row. It runs after the change is
+/// saved, so a failure here never loses the parcel; it leaves the row behind, until the next change or a
+/// rebuild (<see cref="SearchRebuild"/>) puts it right.
 /// </summary>
 internal sealed class SearchIndexer(SearchProjection projection) : IAppEventSink
 {
     public Task HandleAsync(AppEvent appEvent, DateTimeOffset occurredAt, CancellationToken cancellationToken) => appEvent switch
     {
-        { Type: AppEventTypes.NoteCreated or AppEventTypes.NoteUpdated, Data: NoteResponse note } =>
-            projection.UpsertAsync(new SearchEntry(note.Id, SearchKinds.Note, null, appEvent.UserId, note.Title, note.Content), cancellationToken),
-        { Type: AppEventTypes.NoteDeleted, Data: NoteDeletedEvent deleted } => projection.RemoveAsync([deleted.Id], cancellationToken),
+        { Data: ParcelAppEvent parcel } => projection.UpsertAsync(Entry(parcel.Data, parcel.DepotId, parcel.ShopName), cancellationToken),
         _ => Task.CompletedTask,
     };
+
+    /// <summary>What a parcel is found by: its code and recipient as the title, the address, shop and reference as the body.</summary>
+    public static SearchEntry Entry(ParcelWebhookData parcel, Guid depotId, string? shopName) => new(
+        parcel.Id,
+        SearchKinds.Parcel,
+        depotId,
+        parcel.ShopId.ToString("D", System.Globalization.CultureInfo.InvariantCulture),
+        $"{parcel.TrackingCode} · {parcel.RecipientName}",
+        string.Join(" · ", new[] { parcel.DropoffAddress, shopName, parcel.Reference, parcel.Status }.Where(part => !string.IsNullOrEmpty(part))));
 }
 
 /// <summary>Writes rows of the search table. The one place that changes it, for the indexer and the rebuild alike.</summary>
@@ -111,9 +118,9 @@ internal sealed class SearchProjection(SearchDbContext db, TimeProvider time)
 }
 
 /// <summary>
-/// Refills the search table from the notes themselves: for turning search on in an app that already
-/// has notes, and for closing gaps the indexer left (a failure after a save, a bulk change in SQL).
-/// Safe to run at any time and on several instances at once; it only writes what the notes say.
+/// Refills the search table from the parcels themselves: for turning search on in an app that already
+/// has parcels, and for closing gaps the indexer left (a failure after a save, a bulk change in SQL).
+/// Safe to run at any time and on several instances at once; it only writes what the parcels say.
 /// </summary>
 internal sealed partial class SearchRebuild(IServiceScopeFactory scopes, TimeProvider time, ILogger<SearchRebuild> logger)
 {
@@ -123,38 +130,43 @@ internal sealed partial class SearchRebuild(IServiceScopeFactory scopes, TimePro
     {
         var started = time.GetUtcNow();
         await using var scope = scopes.CreateAsyncScope();
-        var indexed = await CopyNotesAsync(scope.ServiceProvider, cancellationToken);
+        var indexed = await CopyParcelsAsync(scope.ServiceProvider, cancellationToken);
         var removed = await RemoveUntouchedAsync(started, cancellationToken);
         LogRebuilt(logger, indexed, removed);
         return new SearchRebuildResult(indexed, removed);
     }
 
-    /// <summary>Copies every note the scope's database holds into the search table, a batch at a time.</summary>
-    private async Task<int> CopyNotesAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>Copies every parcel the scope's database holds into the search table, a batch at a time.</summary>
+    private async Task<int> CopyParcelsAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        var notes = services.GetRequiredService<AppDbContext>().Notes.AsNoTracking();
+        var parcels = services.GetRequiredService<ParcelStore>();
         var count = 0;
         Guid? after = null;
+        var shops = new Dictionary<Guid, Shop?>();
         while (true)
         {
-            var query = notes;
-            if (after is { } last)
-            {
-                query = query.Where(note => note.Id.CompareTo(last) > 0);
-            }
-
-            var batch = await query.OrderBy(note => note.Id).Take(BatchSize)
-                .Select(note => new SearchEntry(note.Id, SearchKinds.Note, null, note.OwnerId, note.Title, note.Content))
-                .ToListAsync(cancellationToken);
+            var batch = await parcels.BatchAfterAsync(after, BatchSize, cancellationToken);
             if (batch.Count == 0)
             {
                 return count;
             }
 
+            var entries = new List<SearchEntry>();
+            foreach (var parcel in batch)
+            {
+                if (!shops.TryGetValue(parcel.ShopId, out var shop))
+                {
+                    shop = await parcels.FindShopAsync(parcel.ShopId, cancellationToken);
+                    shops[parcel.ShopId] = shop;
+                }
+
+                entries.Add(SearchIndexer.Entry(ParcelViews.ToWebhookData(parcel, parcel.UpdatedAt), parcel.DepotId, shop?.Name));
+            }
+
             // A scope per batch keeps the change tracker small.
             await using (var scope = scopes.CreateAsyncScope())
             {
-                await scope.ServiceProvider.GetRequiredService<SearchProjection>().UpsertAsync(batch, cancellationToken);
+                await scope.ServiceProvider.GetRequiredService<SearchProjection>().UpsertAsync(entries, cancellationToken);
             }
 
             count += batch.Count;
@@ -162,7 +174,7 @@ internal sealed partial class SearchRebuild(IServiceScopeFactory scopes, TimePro
         }
     }
 
-    /// <summary>Rows the copy did not touch belong to notes that no longer exist.</summary>
+    /// <summary>Rows the copy did not touch belong to parcels that no longer exist.</summary>
     private async Task<int> RemoveUntouchedAsync(DateTimeOffset started, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -171,7 +183,7 @@ internal sealed partial class SearchRebuild(IServiceScopeFactory scopes, TimePro
         while (true)
         {
             var stale = await db.Documents.AsNoTracking()
-                .Where(document => document.Kind == SearchKinds.Note && !document.Deleted && document.UpdatedAt < started)
+                .Where(document => document.Kind == SearchKinds.Parcel && !document.Deleted && document.UpdatedAt < started)
                 .Select(document => document.Id).Take(BatchSize).ToListAsync(cancellationToken);
             if (stale.Count == 0)
             {
@@ -183,7 +195,7 @@ internal sealed partial class SearchRebuild(IServiceScopeFactory scopes, TimePro
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Search table rebuilt: {Indexed} notes indexed, {Removed} rows removed")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Search table rebuilt: {Indexed} parcels indexed, {Removed} rows removed")]
     private static partial void LogRebuilt(ILogger logger, int indexed, int removed);
 }
 

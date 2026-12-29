@@ -1,17 +1,15 @@
 # Documents
 
-CSV and Excel import and export, and PDF reports, shown on the notes feature. Copy the pattern in
-`Features/Notes/NoteDocuments.cs` for your own features.
+A driver's manifest, the list of the day's parcels, printed or opened on a laptop:
 
 | Endpoint | What it does |
 | --- | --- |
-| `GET /v1/notes/export/csv` | The matching notes as CSV, streamed as they are read |
-| `GET /v1/notes/export/xlsx` | The matching notes as an Excel workbook |
-| `GET /v1/notes/report` | The matching notes as a PDF table, at most 5,000 rows |
-| `POST /v1/notes/imports/file` | Creates notes from a `.csv` or `.xlsx` file (multipart, field `file`) |
+| `GET /v1/driver/manifest.pdf?date=` | The driver's own parcels of a day as a printable PDF table |
+| `GET /v1/dispatch/drivers/{id}/manifest.pdf?date=` | The same, for a dispatcher |
+| `GET /v1/dispatch/drivers/{id}/manifest.csv?date=` | The same rows as CSV, for a spreadsheet |
 
-The exports take the same filters as `GET /v1/notes` (`search`, `createdFrom`, `createdBefore`,
-`sort`).
+The day is the depot's local day (`DepotClock`). The code is in `Features/Fleet/Manifests.cs`:
+`PdfReports.Table` for the PDF and `Spreadsheets.WriteCsvAsync` for the CSV.
 
 ## Libraries
 
@@ -24,16 +22,6 @@ The exports take the same filters as `GET /v1/notes` (`search`, `createdFrom`, `
 Not used, for their licences: QuestPDF (paid above a revenue limit), PDFsharp 6.5 and later (AGPL),
 ClosedXML (needs SixLabors.Fonts, paid above a revenue limit), EPPlus (paid). Check a library's
 licence again before you upgrade it across a major version.
-
-## Import rules
-
-- The first row holds the column names; `Title` and `Content` are read, in any case, other columns
-  are ignored.
-- Each row is checked like `POST /v1/notes`. Rows that fail come back in `errors` with their row
-  number as a spreadsheet shows it (the header is row 1); a title the owner already uses is counted
-  in `skipped`. The other rows are created.
-- At most 1,000 rows, and the request body limit (1 MB) bounds the file. For larger imports, upload
-  the file and process it in a background job.
 
 ## Safe exports
 

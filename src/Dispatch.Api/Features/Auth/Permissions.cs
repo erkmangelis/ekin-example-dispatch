@@ -23,26 +23,27 @@ internal static class Permissions
 {
     public const string ClaimType = "permission";
 
-    public const string NotesReadAll = "notes.read.all";
+    /// <summary>Open depots and add dispatchers, drivers and shops. Admins only.</summary>
+    public const string CompanyManage = "company.manage";
     public const string AuditRead = "audit.read";
     public const string JobsManage = "jobs.manage";
     public const string WebhooksManage = "webhooks.manage";
     public const string NotificationsSend = "notifications.send";
-    /// <summary>Rebuild the search table and index from the notes. Admins only.</summary>
+    /// <summary>Rebuild the search table and index from the parcels. Admins only.</summary>
     public const string SearchManage = "search.manage";
 
     public static readonly IReadOnlyDictionary<string, string[]> ByRole = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         [Roles.Admin] =
         [
-            NotesReadAll,
+            CompanyManage,
             AuditRead,
             JobsManage,
             WebhooksManage,
             NotificationsSend,
             SearchManage,
         ],
-        [Roles.Auditor] = [NotesReadAll, AuditRead],
+        [Roles.Auditor] = [AuditRead],
     };
 
     /// <summary>Lets only callers with <paramref name="permission"/> through; others get 403, or 401 when signed out.</summary>

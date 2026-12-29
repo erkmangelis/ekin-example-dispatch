@@ -22,7 +22,8 @@ Rules for the test projects. The root `AGENTS.md` still applies.
 - Wait for background work with `Eventually.HoldsAsync`, never with `Task.Delay`.
 - Control time through `TimeProvider` (`FakeTimeProvider` in unit tests), never through the clock.
 - Every feature that touches user data gets a test proving another user cannot read or change it
-  (`NoteOwnershipTests` is the example). Sign users in with `TestUsers`.
+  (`Dispatch/AccessTests` is the example). Sign people in with `TestCompany`, which makes a depot
+  of its own with a dispatcher, two drivers and a shop for each test.
 - A bug fix starts with a test that fails without the fix.
 - Never skip, disable or delete a failing test to get a green build. Fix the cause, or stop and say
   what is failing.

@@ -4,6 +4,14 @@
 
 # Base images are pinned by digest, so a build gets the same bytes until Dependabot proposes the
 # next .NET 10 patch (it keeps the tag and moves the digest).
+# The web app (web/) is built once, on the build machine, into the API's wwwroot.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS build
 ARG TARGETARCH
 WORKDIR /src
@@ -12,13 +20,16 @@ COPY src/Dispatch.Analyzers/Dispatch.Analyzers.csproj src/Dispatch.Analyzers/
 COPY src/Dispatch.Analyzers.CodeFixes/Dispatch.Analyzers.CodeFixes.csproj src/Dispatch.Analyzers.CodeFixes/
 COPY src/Dispatch.Api/Dispatch.Api.csproj src/Dispatch.Api/
 COPY src/Dispatch.SharedKernel/Dispatch.SharedKernel.csproj src/Dispatch.SharedKernel/
-COPY src/Modules/Notes/Dispatch.Modules.Notes/Dispatch.Modules.Notes.csproj src/Modules/Notes/Dispatch.Modules.Notes/
-COPY src/Modules/Notes/Dispatch.Modules.Notes.Contracts/Dispatch.Modules.Notes.Contracts.csproj src/Modules/Notes/Dispatch.Modules.Notes.Contracts/
+COPY src/Modules/Fleet/Dispatch.Modules.Fleet/Dispatch.Modules.Fleet.csproj src/Modules/Fleet/Dispatch.Modules.Fleet/
+COPY src/Modules/Fleet/Dispatch.Modules.Fleet.Contracts/Dispatch.Modules.Fleet.Contracts.csproj src/Modules/Fleet/Dispatch.Modules.Fleet.Contracts/
+COPY src/Modules/Parcels/Dispatch.Modules.Parcels/Dispatch.Modules.Parcels.csproj src/Modules/Parcels/Dispatch.Modules.Parcels/
+COPY src/Modules/Parcels/Dispatch.Modules.Parcels.Contracts/Dispatch.Modules.Parcels.Contracts.csproj src/Modules/Parcels/Dispatch.Modules.Parcels.Contracts/
 COPY src/Dispatch.Worker/Dispatch.Worker.csproj src/Dispatch.Worker/
 # Restoring the worker restores the API it references.
 RUN dotnet restore src/Dispatch.Worker/Dispatch.Worker.csproj -a $TARGETARCH
 COPY .editorconfig ./
 COPY src/ src/
+COPY --from=web /src/src/Dispatch.Api/wwwroot src/Dispatch.Api/wwwroot
 RUN dotnet publish src/Dispatch.Api/Dispatch.Api.csproj -c Release -a $TARGETARCH --no-restore -o /app/publish -p:UseAppHost=false
 
 # Migration bundle: a single executable that applies pending migrations, run before the API starts.
@@ -39,9 +50,6 @@ RUN RID="linux-$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH")"
 RUN RID="linux-$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH")" \
     && dotnet ef migrations bundle --project src/Dispatch.Api --configuration Release --context SearchDbContext \
        --target-runtime "$RID" --self-contained --output /app/efbundle-search
-RUN RID="linux-$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH")" \
-    && dotnet ef migrations bundle --project src/Dispatch.Api --configuration Release --context PlacesDbContext \
-       --target-runtime "$RID" --self-contained --output /app/efbundle-places
 
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0@sha256:14ef568e29509363c849d0817d7cce71220d0c8b14d30911546320c956c09329 AS migrator
 COPY --from=bundle /app/efbundle* /app/

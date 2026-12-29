@@ -110,14 +110,20 @@ internal sealed class AuditableEntityInterceptor(TimeProvider time, ICurrentActo
 
             if (action == AuditAction.Created)
             {
-                changes[metadata.Name] = new AuditChange(null, property.CurrentValue);
+                changes[metadata.Name] = new AuditChange(null, Value(property.CurrentValue));
             }
             else if (property.IsModified && !Equals(property.OriginalValue, property.CurrentValue))
             {
-                changes[metadata.Name] = new AuditChange(property.OriginalValue, property.CurrentValue);
+                changes[metadata.Name] = new AuditChange(Value(property.OriginalValue), Value(property.CurrentValue));
             }
         }
 
         return changes;
     }
+
+    /// <summary>
+    /// A value as the history keeps it. A PostGIS point is written as text (<c>POINT (lon lat)</c>):
+    /// serialized as an object it would be the geometry's whole object graph.
+    /// </summary>
+    private static object? Value(object? value) => value is NetTopologySuite.Geometries.Geometry geometry ? geometry.AsText() : value;
 }

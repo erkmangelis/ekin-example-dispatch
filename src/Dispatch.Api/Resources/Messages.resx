@@ -80,32 +80,40 @@
     <value>The {0} field is not a valid fully-qualified http, https, or ftp URL.</value>
     <comment>UrlAttribute's default message.</comment>
   </data>
-  <data name="ValidationNoteSort" xml:space="preserve">
-    <value>Sort by up to {0} of {1}, each optionally prefixed with '-' for descending.</value>
-    <comment>NoteFilter's sort check.</comment>
-  </data>
   <data name="RateLimitTitle" xml:space="preserve">
     <value>Too many requests</value>
   </data>
   <data name="RateLimitDetail" xml:space="preserve">
     <value>The rate limit for this caller was reached. Try again later.</value>
   </data>
-  <data name="NotePreconditionFailedTitle" xml:space="preserve">
-    <value>Precondition failed</value>
+  <data name="ParcelWrongStatusTitle" xml:space="preserve">
+    <value>Not possible now</value>
   </data>
-  <data name="NotePreconditionFailedDetail" xml:space="preserve">
-    <value>If-Match does not name the note's current version. Read it again and reapply your change.</value>
+  <data name="ParcelWrongStatusDetail" xml:space="preserve">
+    <value>The parcel's status does not allow this step. Read it again to see where it is.</value>
   </data>
-  <data name="NoteEditConflictTitle" xml:space="preserve">
+  <data name="ParcelStaleTitle" xml:space="preserve">
     <value>Edit conflict</value>
   </data>
-  <data name="NoteEditConflictDetail" xml:space="preserve">
-    <value>The note changed since you read it. Read it again and reapply your change.</value>
+  <data name="ParcelStaleDetail" xml:space="preserve">
+    <value>The parcel changed since you read it. Read it again and retry.</value>
   </data>
-  <data name="NoteDuplicateTitleTitle" xml:space="preserve">
-    <value>Duplicate title</value>
+  <data name="UnknownDriverTitle" xml:space="preserve">
+    <value>Unknown driver</value>
   </data>
-  <data name="NoteDuplicateTitleDetail" xml:space="preserve">
-    <value>A note with this title already exists.</value>
+  <data name="UnknownDriverDetail" xml:space="preserve">
+    <value>That driver is not one of this depot's active drivers.</value>
+  </data>
+  <data name="NotMemberTitle" xml:space="preserve">
+    <value>Not added yet</value>
+  </data>
+  <data name="NotMemberDetail" xml:space="preserve">
+    <value>Your account is not a {0} here yet. Ask the company to add your email.</value>
+  </data>
+  <data name="OffShiftTitle" xml:space="preserve">
+    <value>Off shift</value>
+  </data>
+  <data name="OffShiftDetail" xml:space="preserve">
+    <value>Start your shift first.</value>
   </data>
 </root>

@@ -54,7 +54,7 @@ internal static class GrpcSetup
 
     public static WebApplication MapGrpcApi(this WebApplication app)
     {
-        app.MapGrpcService<NotesGrpcService>();
+        app.MapGrpcService<PositionsGrpcService>();
         app.MapGrpcHealthChecksService().DisableRateLimiting();
         if (app.Environment.IsDevelopment())
         {

@@ -6,7 +6,8 @@
   -->
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Dispatch.Modules.Notes" />
+    <InternalsVisibleTo Include="Dispatch.Modules.Fleet" />
+    <InternalsVisibleTo Include="Dispatch.Modules.Parcels" />
     <InternalsVisibleTo Include="Dispatch.Api" />
     <InternalsVisibleTo Include="Dispatch.Worker" />
     <InternalsVisibleTo Include="Dispatch.Api.UnitTests" />

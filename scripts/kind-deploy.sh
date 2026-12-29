@@ -27,6 +27,7 @@ trap cleanup EXIT
   echo "CACHE_PASSWORD=$(openssl rand -hex 24)"
   echo "RABBITMQ_PASSWORD=$(openssl rand -hex 24)"
   echo "MEILI_MASTER_KEY=$(openssl rand -hex 24)"
+  echo "TRACKING_LINK_KEY=$(openssl rand -hex 32)"
   printf 'OIDC_AUTHORITY=https://auth.example.com/realms/app\nOIDC_AUDIENCE=app\n'
 } > .env.kind
 

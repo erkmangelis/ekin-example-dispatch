@@ -6,8 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Dispatch.Api.IntegrationTests.Search;
 
 /// <summary>
-/// Search through the HTTP API. Meilisearch gets changes from the sync loop a moment after a note is
-/// saved, so the tests wait for what they expect (<see cref="SearchAsync"/>).
+/// Search through the HTTP API. Meilisearch gets changes from the sync loop a moment after a parcel's
+/// event comes back from the broker, so the tests wait for what they expect (<see cref="SearchAsync"/>).
 /// Every test searches for words of its own, because tests share the database.
 /// </summary>
 public sealed class SearchTests(ApiFactory api)
@@ -18,109 +18,88 @@ public sealed class SearchTests(ApiFactory api)
     internal static string Word() => string.Concat(Guid.NewGuid().ToString("N").Take(12).Select(digit => (char)('a' + Convert.ToInt32(digit.ToString(), 16))));
 
     [Fact]
-    public async Task A_note_is_found_by_a_word_in_its_content()
+    public async Task A_parcel_is_found_by_the_shops_order_reference()
     {
-        using var client = await ClientAsync();
+        using var company = await TestCompany.CreateAsync(api);
         var word = Word();
-        var note = await CreateAsync(client, $"Meeting {Word()}", $"Talked about the {word} budget for next year.");
+        var parcel = await BookAsync(company, "Anna de Boer", $"Order {word} 1042");
 
-        var page = await SearchAsync(client, word, hits => hits.Count == 1);
+        var page = await SearchAsync(company.Dispatcher.Client, word, hits => hits.Count == 1);
 
         var hit = Assert.Single(page.Items);
-        Assert.Equal(note.Id, hit.Id);
-        Assert.Equal(note.Title, hit.Title);
+        Assert.Equal(parcel.Id, hit.Id);
+        Assert.Contains(parcel.TrackingCode, hit.Title, StringComparison.Ordinal);
         Assert.Contains($"<mark>{word}</mark>", hit.Snippet, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task The_snippet_escapes_html_in_the_content()
+    public async Task The_snippet_escapes_html_in_the_reference()
     {
-        using var client = await ClientAsync();
+        using var company = await TestCompany.CreateAsync(api);
         var word = Word();
-        await CreateAsync(client, $"Html {Word()}", $"if a < b && c > d then {word}");
+        await BookAsync(company, "Anna de Boer", $"if a < b && c > d then {word}");
 
-        var hit = Assert.Single((await SearchAsync(client, word, hits => hits.Count == 1)).Items);
+        var hit = Assert.Single((await SearchAsync(company.Dispatcher.Client, word, hits => hits.Count == 1)).Items);
 
         Assert.Contains("a &lt; b &amp;&amp; c &gt; d", hit.Snippet, StringComparison.Ordinal);
         Assert.Contains($"<mark>{word}</mark>", hit.Snippet, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_match_in_the_title_ranks_above_a_match_in_the_content()
-    {
-        using var client = await ClientAsync();
-        var word = Word();
-        var inContent = await CreateAsync(client, $"Other {Word()}", $"Mentions {word} once, in passing.");
-        var inTitle = await CreateAsync(client, $"About {word}", "Nothing else to say.");
-
-        var page = await SearchAsync(client, word, hits => hits.Count == 2);
-
-        Assert.Equal([inTitle.Id, inContent.Id], page.Items.Select(hit => hit.Id));
-    }
-
-    [Fact]
-    public async Task Changes_and_deletions_reach_search()
-    {
-        using var client = await ClientAsync();
-        var before = Word();
-        var after = Word();
-        var note = await CreateAsync(client, $"Draft {Word()}", before);
-        await SearchAsync(client, before, hits => hits.Count == 1);
-
-        var updated = await client.PutAsJsonAsync($"/v1/notes/{note.Id}", new { title = note.Title, content = after, version = note.Version }, Token);
-        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
-        await SearchAsync(client, after, hits => hits.Count == 1);
-        await SearchAsync(client, before, hits => hits.Count == 0);
-
-        var deleted = await client.DeleteAsync($"/v1/notes/{note.Id}", Token);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-        await SearchAsync(client, after, hits => hits.Count == 0);
-    }
-
-    [Fact]
     public async Task An_empty_query_is_refused()
     {
-        using var client = await ClientAsync();
+        using var company = await TestCompany.CreateAsync(api);
 
-        var response = await client.GetAsync("/v1/notes/search?q=", Token);
+        var response = await company.Dispatcher.Client.GetAsync("/v1/dispatch/search?q=", Token);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
-    public async Task Another_users_notes_are_never_found()
+    public async Task Another_depots_parcels_are_never_found()
     {
-        var alice = await TestUsers.SignInNewUserAsync(api);
-        var bob = await TestUsers.SignInNewUserAsync(api);
+        using var ours = await TestCompany.CreateAsync(api);
+        using var theirs = await TestCompany.CreateAsync(api);
         var word = Word();
-        await CreateAsync(alice.Client, $"Alice {Word()}", word);
-        var bobs = await CreateAsync(bob.Client, $"Bob {Word()}", word);
+        await BookAsync(theirs, "Anna de Boer", word);
+        var mine = await BookAsync(ours, "Anna de Boer", word);
 
-        var page = await SearchAsync(bob.Client, word, hits => hits.Count >= 1);
+        var page = await SearchAsync(ours.Dispatcher.Client, word, hits => hits.Count >= 1);
 
-        Assert.Equal([bobs.Id], page.Items.Select(hit => hit.Id));
-        alice.Client.Dispose();
-        bob.Client.Dispose();
+        Assert.Equal([mine.Id], page.Items.Select(hit => hit.Id));
+    }
+
+    [Fact]
+    public async Task Only_dispatchers_search()
+    {
+        using var company = await TestCompany.CreateAsync(api);
+
+        var shop = await company.Shop.Client.GetAsync("/v1/dispatch/search?q=anything", Token);
+        var driver = await company.NearDriver.Client.GetAsync("/v1/dispatch/search?q=anything", Token);
+
+        Assert.Equal(HttpStatusCode.Forbidden, shop.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, driver.StatusCode);
     }
 
     [Fact]
     public async Task A_rebuild_restores_rows_the_search_table_lost()
     {
+        using var company = await TestCompany.CreateAsync(api);
         var admin = await TestUsers.SignInNewUserAsync(api, Roles.Admin);
         var word = Word();
-        var note = await CreateAsync(admin.Client, $"Lost {Word()}", word);
-        await SearchAsync(admin.Client, word, hits => hits.Count == 1);
+        var parcel = await BookAsync(company, "Anna de Boer", word);
+        await SearchAsync(company.Dispatcher.Client, word, hits => hits.Count == 1);
         await using (var scope = api.Services.CreateAsyncScope())
         {
-            // As if the indexer had failed after the note was saved.
-            await scope.ServiceProvider.GetRequiredService<SearchDbContext>().Documents.Where(document => document.Id == note.Id).ExecuteDeleteAsync(Token);
+            // As if the indexer had failed after the parcel was saved.
+            await scope.ServiceProvider.GetRequiredService<SearchDbContext>().Documents.Where(document => document.Id == parcel.Id).ExecuteDeleteAsync(Token);
         }
 
         var rebuilt = await admin.Client.PostAsync("/v1/admin/search/rebuild", null, Token);
 
         Assert.Equal(HttpStatusCode.OK, rebuilt.StatusCode);
         Assert.True((await rebuilt.Content.ReadFromJsonAsync<SearchRebuildResult>(Token))!.Indexed >= 1);
-        Assert.Equal(note.Id, Assert.Single((await SearchAsync(admin.Client, word, hits => hits.Count == 1)).Items).Id);
+        Assert.Equal(parcel.Id, Assert.Single((await SearchAsync(company.Dispatcher.Client, word, hits => hits.Count == 1)).Items).Id);
         admin.Client.Dispose();
     }
 
@@ -135,23 +114,22 @@ public sealed class SearchTests(ApiFactory api)
         user.Client.Dispose();
     }
 
-    internal static async Task<NoteResponse> CreateAsync(HttpClient client, string title, string content)
+    /// <summary>Books a parcel whose order reference is <paramref name="reference"/>, which search covers.</summary>
+    internal static async Task<ParcelResponse> BookAsync(TestCompany company, string recipient, string? reference)
     {
-        var response = await client.PostAsJsonAsync("/v1/notes", new { title, content }, Token);
+        var response = await company.Shop.Client.PostAsJsonAsync("/v1/shop/parcels", TestCompany.Booking(recipient, reference), Token);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (await response.Content.ReadFromJsonAsync<NoteResponse>(Token))!;
+        return (await response.Content.ReadFromJsonAsync<ParcelResponse>(Token))!;
     }
 
     /// <summary>Searches until the hits satisfy <paramref name="done"/>.</summary>
-    internal static Task<PageSlice<NoteSearchHit>> SearchAsync(HttpClient client, string query, Func<IReadOnlyList<NoteSearchHit>, bool> done) =>
+    internal static Task<PageSlice<ParcelSearchHit>> SearchAsync(HttpClient client, string query, Func<IReadOnlyList<ParcelSearchHit>, bool> done) =>
         Eventually.HoldsAsync(
             async () =>
             {
-                var response = await client.GetAsync($"/v1/notes/search?q={Uri.EscapeDataString(query)}", Token);
+                var response = await client.GetAsync($"/v1/dispatch/search?q={Uri.EscapeDataString(query)}", Token);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                return (await response.Content.ReadFromJsonAsync<PageSlice<NoteSearchHit>>(Token))!;
+                return (await response.Content.ReadFromJsonAsync<PageSlice<ParcelSearchHit>>(Token))!;
             },
             page => done(page.Items));
-
-    private async Task<HttpClient> ClientAsync() => (await TestUsers.SignInNewUserAsync(api)).Client;
 }

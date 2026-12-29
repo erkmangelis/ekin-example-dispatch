@@ -12,8 +12,11 @@ internal sealed class WebhookEventSink(WebhooksDbContext db) : IAppEventSink
 {
     public async Task HandleAsync(AppEvent appEvent, DateTimeOffset occurredAt, CancellationToken cancellationToken)
     {
+        // A subscription with an owner gets only that account's events (a shop's own parcels); one
+        // without an owner is the company's own integration and gets every event of its types.
         var subscriptions = await db.Subscriptions
-            .Where(subscription => subscription.Enabled && subscription.EventTypes.Contains(appEvent.Type))
+            .Where(subscription => subscription.Enabled && subscription.EventTypes.Contains(appEvent.Type)
+                && (subscription.OwnerId == null || subscription.OwnerId == appEvent.UserId))
             .Select(subscription => subscription.Id)
             .ToListAsync(cancellationToken);
         if (subscriptions.Count == 0)
@@ -21,7 +24,8 @@ internal sealed class WebhookEventSink(WebhooksDbContext db) : IAppEventSink
             return;
         }
 
-        var payload = WebhookPayload.Serialize(appEvent.Type, occurredAt, appEvent.Data);
+        var data = appEvent.Data is ParcelAppEvent parcel ? parcel.Data : appEvent.Data;
+        var payload = WebhookPayload.Serialize(appEvent.Type, occurredAt, data);
         foreach (var subscriptionId in subscriptions)
         {
             db.Deliveries.Add(WebhookPayload.NewDelivery(subscriptionId, appEvent.Type, payload, occurredAt));

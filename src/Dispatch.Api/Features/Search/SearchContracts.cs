@@ -5,7 +5,7 @@ using System.Text;
 namespace Dispatch.Api.Features.Search;
 
 /// <summary>A search: the words, and which page of matches.</summary>
-public sealed record NoteSearchQuery
+public sealed record ParcelSearchQuery
 {
     /// <summary>
     /// What to look for, the way people type into a search box: words match in any order,
@@ -28,19 +28,19 @@ public sealed record NoteSearchQuery
 }
 
 /// <summary>One match, best first.</summary>
-/// <param name="Id">The note's id.</param>
-/// <param name="Title">The note's title, as plain text.</param>
+/// <param name="Id">The parcel's id.</param>
+/// <param name="Title">The tracking code and recipient, as plain text.</param>
 /// <param name="Snippet">
-/// A short part of the content around the match, as HTML: the content is escaped and the matched
+/// A short part of the address, shop and note around the match, as HTML: the content is escaped and the matched
 /// words are wrapped in <c>&lt;mark&gt;</c>, so it can be shown as it is.
 /// </param>
 /// <param name="Score">How well it matched. Only comparable within one search.</param>
-/// <param name="UpdatedAt">When the note last changed.</param>
-public sealed record NoteSearchHit(Guid Id, string Title, string? Snippet, double Score, DateTimeOffset UpdatedAt);
+/// <param name="UpdatedAt">When the parcel last changed.</param>
+public sealed record ParcelSearchHit(Guid Id, string Title, string? Snippet, double Score, DateTimeOffset UpdatedAt);
 
 /// <summary>What a rebuild did.</summary>
-/// <param name="Indexed">Notes copied into the search table.</param>
-/// <param name="Removed">Rows that no longer had a note.</param>
+/// <param name="Indexed">Parcels copied into the search table.</param>
+/// <param name="Removed">Rows that no longer had a parcel.</param>
 public sealed record SearchRebuildResult(int Indexed, int Removed);
 
 /// <summary>The search table and the Meilisearch index.</summary>
@@ -54,7 +54,7 @@ public sealed record SearchStatus(int Documents, int Pending, int Failed, long? 
 /// <summary>
 /// Highlighted text from the search engine, made safe to show as HTML. The engine marks matches with
 /// two characters people never type, the text around them is HTML-escaped, and only then do the
-/// marks become <c>&lt;mark&gt;</c> tags: a note containing <c>&lt;script&gt;</c> comes out as text.
+/// marks become <c>&lt;mark&gt;</c> tags: a parcel note containing <c>&lt;script&gt;</c> comes out as text.
 /// </summary>
 internal static class SearchHighlight
 {
@@ -90,4 +90,16 @@ internal static class SearchHighlight
 
     /// <summary>Escapes text for HTML, dropping any stray end mark.</summary>
     private static string Encode(string text) => WebUtility.HtmlEncode(text.Replace(End, "", StringComparison.Ordinal));
+}
+
+/// <summary>Finds parcels by their words. Only the rows a caller may see are searched.</summary>
+internal interface IParcelSearch
+{
+    /// <param name="text">What the caller typed.</param>
+    /// <param name="depotId">The caller's depot: always filtered by.</param>
+    /// <param name="shopId">Only this shop's parcels, or null for the whole depot.</param>
+    /// <param name="page">The page, from 1.</param>
+    /// <param name="pageSize">Matches per page.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    Task<PageSlice<ParcelSearchHit>> SearchAsync(string text, Guid depotId, Guid? shopId, int page, int pageSize, CancellationToken cancellationToken);
 }

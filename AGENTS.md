@@ -5,7 +5,7 @@ Guidance for AI coding agents working in this repository. Humans: see README.md.
 ## Project
 
 Dispatch is an ASP.NET Core HTTP API on .NET 10 (minimal APIs), generated from the `ek-api`
-template with these options:
+template (Ekin 1.5.0) with these options:
 - Authentication: a hosted OpenID Connect provider owns the accounts. The API only validates its
   access tokens (`Features/Auth/OidcSetup.cs`); the user id is the token's `sub`.
 - Database: PostgreSQL 18 through EF Core and Npgsql (`src/Dispatch.Api/Data`).
@@ -16,14 +16,23 @@ template with these options:
 - Cache: HybridCache with Redis (Valkey in compose) as the shared second level, plus output caching
   (`src/Dispatch.Api/Infrastructure/Caching`).
 - Search: Meilisearch, fed from a search table through an outbox (`src/Dispatch.Api/Features/Search`).
-- Places: PostGIS geography points through NetTopologySuite (`src/Dispatch.Api/Features/Places`).
-- gRPC: the notes service from `src/Dispatch.Api/Features/Grpc/notes.proto` on its own HTTP/2 port
-  (8081), next to REST, with gRPC health checks.
+- Geo: PostGIS geography points through NetTopologySuite, on the fleet's and parcels' tables.
+- Messaging: Wolverine over RabbitMQ with the EF Core outbox and inbox (`src/Dispatch.Api/Infrastructure/Messaging`).
+- gRPC: the drivers' position service from `src/Dispatch.Api/Features/Grpc/fleet.proto` on its own
+  HTTP/2 port (8081), next to REST, with gRPC health checks.
 - Kubernetes: the Helm chart in `deploy/helm/`; `scripts/kind-deploy.sh` installs it on a local kind
   cluster as CI does.
 - Monitoring: Prometheus scrapes `/metrics` on port 9464; the `monitoring` compose profile adds
   Grafana, Tempo, Loki and alert rules (`monitoring/`).
 - Local orchestration: .NET Aspire AppHost in `src/Dispatch.AppHost` (development only, never deployed).
+
+It is an example app: courier dispatch for a small delivery company (`docs/needs.md` says what it
+must do). Shops book parcels, dispatchers give them to drivers, drivers report where they are, and
+recipients follow their parcel on a map. Business code is in two modules, `Fleet` (depots,
+dispatchers, drivers, positions) and `Parcels` (shops, parcels, their timeline). The web app in
+`web/` (React, Vite, TypeScript, Leaflet) builds into the API's `wwwroot` folder (ignored by git),
+which the API serves. `src/Dispatch.Api/Demo/` is demo-only machinery (a depot and accounts per
+visitor) that a real deployment leaves off with `Demo:Enabled=false`; keep it out of the dispatch code.
 
 ## Commands
 
@@ -87,18 +96,32 @@ fits the task instead of improvising:
   a soft-deletable entity: `AuditableEntityInterceptor` does both on save. See `docs/database.md`.
 - Queries go through EF Core. Hand-written SQL (Dapper) is only for a measured hot read path; follow
   `docs/dapper.md`, which keeps the soft-delete filter and parameters.
-- Search reads only the search table, never the notes table. Something new becomes searchable
-  through a `SearchKinds` value and a case in `SearchIndexer`, which reacts to `AppEvents`; code
-  that changes notes outside the endpoints must publish the same events. Search queries always
-  filter by owner and organization. See `docs/search.md`.
-- Points are longitude (X) then latitude (Y) in SRID 4326: build them with `PlaceEndpoints.PointAt`,
+- Search reads only the search table, never the parcels table. Something new becomes searchable
+  through a `SearchKinds` value and a case in `SearchIndexer`, which reacts to `AppEvents`.
+  Parcels reach it from their integration events (`ParcelEventsHandler`), so a change made outside
+  `ParcelService` is never found. Search queries always filter by depot (`organizationId`) and, for
+  a shop, by shop (`ownerId`). See `docs/search.md`.
+- Points are longitude (X) then latitude (Y) in SRID 4326: build them with `FleetStore.PointAt`,
   never by hand. Distances use `geography`, so they are metres. See `docs/geospatial.md`.
-- Every write of a note goes through `NoteService` (`Features/Notes`), whatever the API style:
-  it checks limits and ownership, and removes cache entries and publishes events and messages.
-  Endpoints only turn its `NoteResult` into their protocol's answer.
-- `notes.proto` is a public contract: add fields with new numbers, never renumber or reuse one
-  (mark removed ones `reserved`), and put a breaking change in a new package (`notes.v2`). Map
-  outcomes to gRPC status codes as `NotesGrpcService` does. See `docs/grpc.md`.
+- Every change of a parcel goes through `ParcelService` (`Features/Parcels`): it checks the status
+  with `ParcelRules`, the version for edit conflicts, saves and publishes the integration event in
+  one transaction through the outbox, and removes the tracking page's cache entry. Endpoints, REST
+  or gRPC, only turn its `ParcelResult` into an answer with `DispatchProblems`.
+- Who someone is in the company comes from `Membership`, never from the token alone: the provider
+  owns accounts, the company adds people by email, and an account links itself on its first
+  sign-in with that email verified (`FleetStore`, `ParcelStore`). A caller with no place answers
+  403 with `DispatchProblems.NotMember`.
+- Positions come in through `POST /v1/driver/position` or the gRPC `Positions` service, both through
+  `Positions.Check` and `FleetStore.ReportPositionAsync` (one UPDATE; a trail point only when the
+  driver moved or time passed). Off shift a driver has no position, and nobody else sees one.
+  Trails are kept `FleetLimits.TrailDays` days.
+- Message handlers are public classes named `...Handler` (Wolverine finds no other name), take
+  `IServiceScopeFactory` and resolve the internal services in `MessageScope.RunAsync`. A saga takes
+  the messages it handles alone, so a message has exactly one handler (`AssertNoCombinedHandlers`
+  fails startup otherwise); `PickupWatch` does the rest of what its four events mean.
+- `fleet.proto` is a public contract: add fields with new numbers, never renumber or reuse one
+  (mark removed ones `reserved`), and put a breaking change in a new package (`fleet.v2`). Map
+  outcomes to gRPC status codes as `PositionsGrpcService` does. See `docs/grpc.md`.
 - Exports go through `Spreadsheets` so formula cells are defused; PDFs through `PdfReports`.
   Check a document library's licence before adding or upgrading it. See `docs/documents.md`.
 - Call other services only through a client registered with `AddOutboundClient`, naming the hosts
@@ -133,11 +156,17 @@ fits the task instead of improvising:
 - Guard admin endpoints with `.RequirePermission(Permissions.X)`, never with role names. Roles map
   to permissions in `Features/Auth/Permissions.cs`; add a permission there for a new admin action.
 - Endpoints an API key may call use a user-or-key policy (`services.AddUserOrKeyPolicy(name, scope)`,
-  see `AddNotes`) with a scope from `ApiKeyScopes`. Everything else stays user-only, so keys never
-  manage keys or reach admin endpoints.
-- Check ownership with the resource policy (`NotePolicies.Owner` is the example) and answer 404,
-  not 403, for another user's resource.
-- Add an integration test proving one user cannot read or change another user's data.
+  see `AddParcels`) with a scope from `ApiKeyScopes`. Only a shop's parcel endpoints take a key (its
+  store books through it); dispatch, driver and admin endpoints stay user-only, so keys never manage
+  keys or reach admin endpoints.
+- Another shop's parcel, another depot's parcel or driver, and another driver's stop answer 404, not
+  403. The tracking page is anonymous: only the HMAC key in the link (`TrackingLinks`) opens it, a
+  wrong code or key answers 404, and it never shows the recipient's phone or a driver's position
+  before pickup.
+- Webhook subscriptions belong to the account that made them, and get only events whose user is
+  that account (a shop's parcels); only `Permissions.WebhooksManage` sees and gets everything.
+- Add an integration test proving one shop, depot or driver cannot read or change another's data
+  (`AccessTests` is the example).
 
 ## Before you stop
 

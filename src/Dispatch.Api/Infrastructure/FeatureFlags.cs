@@ -12,10 +12,10 @@ namespace Dispatch.Api.Infrastructure;
 internal static class FeatureFlags
 {
     /// <summary>
-    /// <c>GET /notes/export</c>, which streams every matching note. On by default; an operations
-    /// switch to turn off without a deploy if exports ever slow the database down.
+    /// <c>GET /dispatch/drivers/{id}/trail</c>, where a driver has been. On by default; a switch to turn
+    /// off without a deploy if the company decides dispatchers should see only the current position.
     /// </summary>
-    public const string NoteExport = "NoteExport";
+    public const string DriverTrails = "DriverTrails";
 
     /// <summary>Flags from configuration, so environment variables and user secrets can switch them.</summary>
     public static WebApplicationBuilder AddFeatureFlags(this WebApplicationBuilder builder)

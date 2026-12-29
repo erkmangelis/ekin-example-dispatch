@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The fleet module: depots, dispatchers, drivers, their shifts and positions, and each driver's open stops. Its types are internal; only the host, which composes the modules
+    and serves them over HTTP and gRPC, and the tests see inside. Another module may use only what this
+    one makes public in its Contracts project. tests/Dispatch.ArchitectureTests checks these boundaries.
+  -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Dispatch.Api" />
+    <InternalsVisibleTo Include="Dispatch.Worker" />
+    <InternalsVisibleTo Include="Dispatch.Api.UnitTests" />
+    <InternalsVisibleTo Include="Dispatch.Api.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <!-- Positions are PostGIS geography points (NetTopologySuite's Point). -->
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL.NetTopologySuite" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../Dispatch.SharedKernel/Dispatch.SharedKernel.csproj" />
+    <ProjectReference Include="../Dispatch.Modules.Fleet.Contracts/Dispatch.Modules.Fleet.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

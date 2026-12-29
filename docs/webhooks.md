@@ -61,15 +61,19 @@ Subscribers register a URL and the event types they want:
 
 ```http
 POST /v1/webhooks/subscriptions
-{ "url": "https://hooks.example.com/notes", "eventTypes": ["note.created", "note.deleted"] }
+{ "url": "https://shop.example.com/hooks/dispatch", "eventTypes": ["parcel.picked_up", "parcel.delivered"] }
 ```
 
 The answer holds the signing secret; it is shown only then and on `POST …/{id}/secret`, which
-replaces it. When an endpoint publishes an `AppEvent`, every enabled subscription to its type gets
-a delivery row, and `WebhookDispatchLoop` POSTs it:
+replaces it. A subscription belongs to the account that made it (`OwnerId`): a shop sees and
+manages only its own, and gets only events whose user is the shop, its own parcels. Only an account
+with `Permissions.WebhooksManage` sees every subscription, and one it makes gets every event.
+When `ParcelEventsHandler` publishes an `AppEvent`, every enabled subscription to its type that may
+see it gets a delivery row, and `WebhookDispatchLoop` POSTs it. The data never holds the
+recipient's phone:
 
 ```json
-{ "type": "note.created", "timestamp": "2026-10-31T09:00:00Z", "data": { … } }
+{ "type": "parcel.delivered", "timestamp": "2026-10-31T09:00:00Z", "data": { "id": "…", "trackingCode": "DSP-4KX7QM", "status": "Delivered", … } }
 ```
 
 - A 2xx answer is success. Anything else, a timeout (`Outgoing:TimeoutSeconds`) or a network

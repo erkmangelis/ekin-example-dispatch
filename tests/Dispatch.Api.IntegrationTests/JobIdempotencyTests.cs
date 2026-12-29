@@ -5,27 +5,19 @@ namespace Dispatch.Api.IntegrationTests;
 public sealed class JobIdempotencyTests(ApiFactory api)
 {
     [Fact]
-    public async Task Running_an_import_again_has_no_effect_even_after_its_note_was_deleted()
+    public async Task Running_an_erase_again_has_no_effect_on_points_reported_since()
     {
-        var title = $"Once {Guid.NewGuid():N}";
-        var ownerId = Guid.NewGuid().ToString();
-        var import = new NoteImport(Guid.NewGuid(), ownerId, [new CreateNoteRequest { Title = title }]);
-        await RunImportAsync(import);
-        await using (var scope = api.Services.CreateAsyncScope())
-        {
-            var store = scope.ServiceProvider.GetRequiredService<INoteStore>();
-            var created = Assert.Single(await FindAsync(store, title));
-            Assert.Equal(NoteSaveResult.Saved, await store.TryDeleteAsync(created, TestContext.Current.CancellationToken));
-        }
+        using var company = await TestCompany.CreateAsync(api);
+        var now = DateTimeOffset.UtcNow;
+        await Trails.AddAsync(api.Services, company.NearDriverId, now.AddMinutes(-5));
+        var erase = new EraseTrail(company.NearDriverId, now);
+        await RunAsync(erase);
+        await Trails.AddAsync(api.Services, company.NearDriverId, now.AddMinutes(1));
 
         // A second delivery of the same job, as after a crash or a retry.
-        await RunImportAsync(import);
+        await RunAsync(erase);
 
-        await using var check = api.Services.CreateAsyncScope();
-        Assert.Empty(await FindAsync(check.ServiceProvider.GetRequiredService<INoteStore>(), title));
-
-        async Task<IReadOnlyList<Note>> FindAsync(INoteStore store, string search) =>
-            (await store.ListAsync(ownerId, new NoteListQuery { Search = search }, TestContext.Current.CancellationToken)).Items;
+        Assert.Equal(1, await Trails.CountAsync(api.Services, company.NearDriverId));
     }
 
     [Fact]
@@ -42,10 +34,10 @@ public sealed class JobIdempotencyTests(ApiFactory api)
         Assert.False(repeated);
     }
 
-    private async Task RunImportAsync(NoteImport import)
+    private async Task RunAsync(EraseTrail erase)
     {
         await using var scope = api.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<ImportNotesJob>().RunAsync(import, TestContext.Current.CancellationToken);
+        await scope.ServiceProvider.GetRequiredService<EraseTrailJob>().RunAsync(erase, TestContext.Current.CancellationToken);
     }
 
     private async Task<bool> RunOnceAsync(string key, Func<CancellationToken, Task> work)

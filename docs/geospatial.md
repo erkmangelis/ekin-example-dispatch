@@ -1,55 +1,53 @@
 # Places and maps
 
-Places are named points on the map (a depot, a customer, a charging station), stored with PostGIS
-and queried by distance and by map area. The code is in `Features/Places`.
+Dispatch is about places: the depot, each shop's pickup point, each parcel's drop-off, and where
+every driver on shift is now. They are PostGIS `geography` points through NetTopologySuite, on the
+fleet's and parcels' own tables (`Depots`, `Shops`, `Parcels`, `Drivers`, `DriverPositions`).
 
 | Endpoint | Does |
 | --- | --- |
-| `POST /v1/places` | Adds a place: `{ "name": "Depot", "latitude": 41.0082, "longitude": 28.9784 }` |
-| `GET`, `PUT`, `DELETE /v1/places/{id}` | Reads, renames or moves, deletes a place |
-| `GET /v1/places/nearby?latitude=&longitude=&radiusMeters=&limit=` | Places within the radius (1 km by default, 50 km at most), nearest first, each with its distance in metres |
-| `GET /v1/places/area?south=&west=&north=&east=` | The places inside a map's visible area, as GeoJSON (`application/geo+json`), up to 1,000 |
-
-Places are shared by everyone who may call the API (within an organization, with organizations):
-they are reference data, not a user's own records. Add an owner, as notes have, if yours are not.
+| `GET /v1/dispatch/parcels/{id}/nearest-drivers` | The depot's drivers on shift, nearest first to the shop (before pickup) or to the drop-off (after), each with the distance in metres |
+| `GET /v1/dispatch/board` | Every parcel waiting or moving and every driver with their last position, for the map |
+| `GET /v1/dispatch/drivers/{id}/trail` | Where a driver has been recently, oldest first (`DriverTrails` flag) |
+| `POST /v1/driver/position` | A driver reports where they are; phones stream the same over gRPC (`docs/grpc.md`) |
+| `GET /v1/track/{code}?key=` | The recipient's map: the drop-off, and the driver only while on the way |
 
 ## How it is stored
 
-`Place.Location` is a NetTopologySuite `Point`, mapped by the Npgsql plugin to a PostGIS
-`geography(point, 4326)` column with a GiST index. Points are longitude (X) first, then latitude
-(Y), in WGS 84, the system GPS uses; `PlaceEndpoints.PointAt` builds them so the order is never
-swapped by hand.
+Points are longitude (X) first, then latitude (Y), in WGS 84, the system GPS uses;
+`FleetStore.PointAt(latitude, longitude)` builds them so the order is never swapped by hand. The
+API speaks `latitude`/`longitude` fields, never coordinate arrays, for the same reason.
 
-`geography`, not `geometry`: distances and radii are in metres along the curved earth, wherever the
-places are. `geometry` measures in degrees on a flat plane, which is wrong by a different amount
-at every latitude. It is a little slower, which matters only at many millions of rows.
-
-LINQ turns into PostGIS functions that use the index:
+`geography`, not `geometry`: distances are metres along the curved earth, wherever the depot is.
+`Drivers.LastPosition` has a GiST index, and the nearest-driver query orders by
+`LastPosition.Distance(point)`, which PostgreSQL answers from the index (a K-nearest-neighbour scan):
 
 ```csharp
-db.Places
-    .Where(place => place.Location.IsWithinDistance(point, radius)) // ST_DWithin: index lookup
-    .OrderBy(place => place.Location.Distance(point))               // ST_Distance on the few found
+db.Drivers
+    .Where(driver => driver.DepotId == depotId && driver.OnShift && driver.LastSeenAt >= since)
+    .OrderBy(driver => driver.LastPosition!.Distance(point))  // ST_Distance, KNN on the GiST index
+    .Take(limit)
 ```
 
-Places live in their own context, `PlacesDbContext`, with its own migrations
-(`Data/Migrations/Places`), because PostGIS types exist only where the extension is installed. The
-first migration runs `CREATE EXTENSION postgis`, so the database must be an image that ships it:
-compose and the tests use `postgis/postgis`. A managed PostgreSQL (Azure, AWS, Google) has
-PostGIS available; allow the extension there.
+The module tables live in `AppDbContext` (the modules share it through `IFleetDbContext` and
+`IParcelsDbContext`), so `UseNetTopologySuite` is on that context only and its first migration runs
+`CREATE EXTENSION postgis`. The other contexts (search, webhooks, notifications) stay without it:
+the plugin otherwise adds the extension to every model. The database must be an image that ships
+PostGIS: compose and the tests use `postgis/postgis`.
 
-## GeoJSON
+## Positions are a hot path
 
-The area endpoint answers a FeatureCollection (RFC 7946) that Leaflet, MapLibre and OpenLayers draw
-as it is:
+A phone reports every few seconds. `FleetStore.ReportPositionAsync` is one conditional `UPDATE`
+(on shift, and not sooner than `FleetLimits.MinReportInterval` after the last report), without
+loading the driver. A trail point is written only when the driver moved `FleetLimits.TrailMetres`
+or `FleetLimits.TrailEvery` passed, and `TrimTrailsJob` drops points older than
+`FleetLimits.TrailDays` every night. A driver can erase their own trail (`POST /v1/driver/trail/erase`).
 
-```json
-{ "type": "FeatureCollection", "features": [
-  { "type": "Feature", "id": "…", "geometry": { "type": "Point", "coordinates": [28.9784, 41.0082] },
-    "properties": { "name": "Depot" } } ] }
-```
+Ending a shift clears the driver's position, and nobody sees a position of a driver off shift.
+The tracking page shows the driver only by first name and only while the parcel is out for delivery.
 
-The records are written out by hand (`PlaceGeoJson`), not with a GeoJSON serializer package: the
-shape is small and fixed, and it shows in OpenAPI.
+## Maps in the browser
 
-An area across the 180th meridian (the Pacific) is two boxes; ask for each side.
+The web app draws with Leaflet and OpenStreetMap tiles. The content security policy allows
+`tile.openstreetmap.org` for images and nothing else from outside; use your own tile server or a
+provider you have an agreement with for real traffic, as the OpenStreetMap tile usage policy asks.

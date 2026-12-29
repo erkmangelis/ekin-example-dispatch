@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
@@ -55,7 +56,9 @@ internal static class WebhookEndpoints
         manage.MapGet("/incoming", ListIncomingAsync).WithName("ListIncomingWebhooks").WithSummary("List received webhooks, newest first");
         manage.MapPost("/incoming/{id:guid}/retry", RetryIncomingAsync).WithName("RetryIncomingWebhook").WithSummary("Hand a failed webhook to its handler again");
 
-        var subscriptions = manage.MapGroup("/subscriptions");
+        // The company's integrations (webhooks.manage) see and make subscriptions to every event; any
+        // other account, such as a shop, sees and makes only its own, which get only its own events.
+        var subscriptions = webhooks.MapGroup("/subscriptions").RequireAuthorization();
         subscriptions.MapPost("/", CreateAsync).WithName("CreateWebhookSubscription").WithSummary("Subscribe a URL to events; the answer holds the signing secret");
         subscriptions.MapGet("/", ListAsync).WithName("ListWebhookSubscriptions").WithSummary("List webhook subscriptions");
         subscriptions.MapGet("/{id:guid}", GetAsync).WithName("GetWebhookSubscription").WithSummary("Get a webhook subscription");
@@ -216,6 +219,7 @@ internal static class WebhookEndpoints
         IOptions<WebhooksOptions> options,
         TimeProvider time,
         HttpContext http,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
         if (Check(request.Url, request.EventTypes, options.Value.Outgoing) is { } errors)
@@ -231,6 +235,7 @@ internal static class WebhookEndpoints
             Description = request.Description,
             EventTypes = [.. request.EventTypes.Distinct(StringComparer.Ordinal)],
             Secret = StandardWebhooks.NewSecret(),
+            OwnerId = ManagesAll(user) ? null : user.GetUserId(),
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -242,14 +247,14 @@ internal static class WebhookEndpoints
             new WebhookSecretResponse(WebhookSubscriptionResponse.From(subscription), subscription.Secret));
     }
 
-    private static async Task<Ok<List<WebhookSubscriptionResponse>>> ListAsync(WebhooksDbContext db, CancellationToken cancellationToken)
+    private static async Task<Ok<List<WebhookSubscriptionResponse>>> ListAsync(WebhooksDbContext db, ClaimsPrincipal user, CancellationToken cancellationToken)
     {
-        var subscriptions = await db.Subscriptions.AsNoTracking().OrderBy(subscription => subscription.CreatedAt).ToListAsync(cancellationToken);
+        var subscriptions = await Visible(db, user).AsNoTracking().OrderBy(subscription => subscription.CreatedAt).ToListAsync(cancellationToken);
         return TypedResults.Ok(subscriptions.Select(WebhookSubscriptionResponse.From).ToList());
     }
 
-    private static async Task<Results<Ok<WebhookSubscriptionResponse>, NotFound>> GetAsync(Guid id, WebhooksDbContext db, CancellationToken cancellationToken) =>
-        await db.Subscriptions.AsNoTracking().FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken) is { } subscription
+    private static async Task<Results<Ok<WebhookSubscriptionResponse>, NotFound>> GetAsync(Guid id, WebhooksDbContext db, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        await Visible(db, user).AsNoTracking().FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken) is { } subscription
             ? TypedResults.Ok(WebhookSubscriptionResponse.From(subscription))
             : TypedResults.NotFound();
 
@@ -259,9 +264,10 @@ internal static class WebhookEndpoints
         WebhooksDbContext db,
         IOptions<WebhooksOptions> options,
         TimeProvider time,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
-        var subscription = await db.Subscriptions.FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken);
+        var subscription = await Visible(db, user).FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken);
         if (subscription is null)
         {
             return TypedResults.NotFound();
@@ -282,8 +288,8 @@ internal static class WebhookEndpoints
         return TypedResults.Ok(WebhookSubscriptionResponse.From(subscription));
     }
 
-    private static async Task<Results<NoContent, NotFound>> DeleteAsync(Guid id, WebhooksDbContext db, CancellationToken cancellationToken) =>
-        await db.Subscriptions.Where(subscription => subscription.Id == id).ExecuteDeleteAsync(cancellationToken) == 0
+    private static async Task<Results<NoContent, NotFound>> DeleteAsync(Guid id, WebhooksDbContext db, ClaimsPrincipal user, CancellationToken cancellationToken) =>
+        await Visible(db, user).Where(subscription => subscription.Id == id).ExecuteDeleteAsync(cancellationToken) == 0
             ? TypedResults.NotFound()
             : TypedResults.NoContent();
 
@@ -291,9 +297,10 @@ internal static class WebhookEndpoints
         Guid id,
         WebhooksDbContext db,
         TimeProvider time,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
-        var subscription = await db.Subscriptions.FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken);
+        var subscription = await Visible(db, user).FirstOrDefaultAsync(subscription => subscription.Id == id, cancellationToken);
         if (subscription is null)
         {
             return TypedResults.NotFound();
@@ -310,9 +317,10 @@ internal static class WebhookEndpoints
         Guid id,
         WebhooksDbContext db,
         TimeProvider time,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
-        if (!await db.Subscriptions.AnyAsync(subscription => subscription.Id == id, cancellationToken))
+        if (!await Visible(db, user).AnyAsync(subscription => subscription.Id == id, cancellationToken))
         {
             return TypedResults.NotFound();
         }
@@ -327,12 +335,13 @@ internal static class WebhookEndpoints
     private static async Task<Results<Ok<PagedResult<WebhookDeliveryResponse>>, NotFound>> ListDeliveriesAsync(
         Guid id,
         WebhooksDbContext db,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken,
         string? status = null,
         [Range(1, Paging.MaxPage)] int page = 1,
         [Range(1, Paging.MaxPageSize)] int pageSize = Paging.DefaultPageSize)
     {
-        if (!await db.Subscriptions.AnyAsync(subscription => subscription.Id == id, cancellationToken))
+        if (!await Visible(db, user).AnyAsync(subscription => subscription.Id == id, cancellationToken))
         {
             return TypedResults.NotFound();
         }
@@ -356,10 +365,11 @@ internal static class WebhookEndpoints
         Guid deliveryId,
         WebhooksDbContext db,
         TimeProvider time,
+        ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
         var delivery = await db.Deliveries.FirstOrDefaultAsync(delivery => delivery.Id == deliveryId && delivery.SubscriptionId == id, cancellationToken);
-        if (delivery is null)
+        if (delivery is null || !await Visible(db, user).AnyAsync(subscription => subscription.Id == id, cancellationToken))
         {
             return TypedResults.NotFound();
         }
@@ -372,6 +382,20 @@ internal static class WebhookEndpoints
         Outbox.Retry(delivery, time.GetUtcNow());
         await db.SaveChangesAsync(cancellationToken);
         return TypedResults.Accepted((string?)null);
+    }
+
+    private static bool ManagesAll(ClaimsPrincipal user) => user.HasClaim(Permissions.ClaimType, Permissions.WebhooksManage);
+
+    /// <summary>The subscriptions the caller may see: all with webhooks.manage, otherwise their own. Another's answers 404.</summary>
+    private static IQueryable<WebhookSubscription> Visible(WebhooksDbContext db, ClaimsPrincipal user)
+    {
+        if (ManagesAll(user))
+        {
+            return db.Subscriptions;
+        }
+
+        var owner = user.GetUserId();
+        return db.Subscriptions.Where(subscription => subscription.OwnerId == owner);
     }
 
     /// <summary>Field errors for a subscription's URL and event types, or null when both are fine.</summary>
