@@ -144,6 +144,40 @@ ek new Dispatch --auth oidc --db postgres --architecture modular --messaging rab
 8. **Dependabot opens failing PRs on day one.** **(repeat, all three)** Turned off before the first
    push again.
 
+## Update to Ekin 1.9.0 (2026-12-31)
+
+The app was moved from 1.5.0 to 1.9.0 with `ek update`, then `ek update --set web=true`.
+
+What 1.9.0 settled from the list above:
+
+- **The worker has a bus** (finding 4). The worker sends through the same outbox, listening to
+  nothing. The silent-shift loop in the API became `EndSilentShiftsJob`, a recurring job the worker
+  runs; its `DriverShiftEnded` reaches the API's handler (`MessagingTests` proves it).
+- **AppEvents can ride the outbox** (finding 2). `AppEvents.PublishAsync(outbox, event)` works here
+  with the app's own event data (tested). The parcels keep handing their app events out from the
+  integration event handlers: that path was already durable and also feeds other services.
+- **`[NotAudited]` and geometry as text** (finding 6). Drivers are audited now, without their
+  position, speed and time seen. The app's own WKT code is the template's now.
+
+How the update went:
+
+- `ek update` 1.5.0 to 1.9.0: 22 files with conflicts (12 of them docs or tests), 6 merged cleanly
+  with the app's changes, one duplicate warned about (`dotnet-ef` in `dependabot.yml`). The build
+  and all 377 tests passed once the markers were resolved.
+- Not caught: `AssertNoCombinedHandlers()` twice in `MessagingSetup.cs` (both sides added it; the
+  duplicate check skips files that also have conflicts), and the "your project" side of that file's
+  conflict showed `.Sequential();` twice where the app has it once (`git merge-file` on the same
+  three files gives it once).
+- The app took out Ekin's notes sample by hand at 1.5.0, so its spec now says `example: notes`, and
+  every update brings notes tests, docs (`docs/add-a-feature.md`) and doc comments back.
+  `ek remove-example` refuses: modular, messaging, Meilisearch, gRPC and documents need the notes.
+- `ek update --set web=true` on an app that already served its own React app: 12 conflicts (8 in
+  `web/`), the duplicates warned about (fallback mapped twice, two `.gitignore` lines), plus two it
+  did not see: `UseWebApp()` both in `Program.cs` and in the template's `ApiDefaults.cs`, and a
+  clean-merged line in `SecurityHeaders.cs` that did not compile. It added a starter `main.ts`
+  next to the app's `main.tsx`. Kept from Ekin: 404 for missing files, HEAD, `no-cache` pages, the
+  CI web job, `docs/web.md`, 13 tests. 390 tests passed afterwards.
+
 ## What a real dispatch product still needs that this app does not do
 
 Route optimisation, pricing and invoices, proof-of-delivery photos and signatures, more than one
