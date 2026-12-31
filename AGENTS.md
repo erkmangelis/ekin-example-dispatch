@@ -5,7 +5,8 @@ Guidance for AI coding agents working in this repository. Humans: see README.md.
 ## Project
 
 Dispatch is an ASP.NET Core HTTP API on .NET 10 (minimal APIs), generated from the `ek-api`
-template (Ekin 1.5.0) with these options:
+template (Ekin 1.5.0, updated to 1.9.0 with `ek update`, then `ek update --set web=true`) with
+these options:
 - Authentication: a hosted OpenID Connect provider owns the accounts. The API only validates its
   access tokens (`Features/Auth/OidcSetup.cs`); the user id is the token's `sub`.
 - Database: PostgreSQL 18 through EF Core and Npgsql (`src/Dispatch.Api/Data`).

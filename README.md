@@ -1,7 +1,7 @@
 # Courier dispatch: an Ekin example
 
 Same-day courier dispatch for a small delivery company, built with [Ekin](https://getekin.dev) 1.5.0
-as an example and a lab test of the template. Shops book parcels (by hand or from their web store with
+(updated to 1.9.0) as an example and a lab test of the template. Shops book parcels (by hand or from their web store with
 an API key), a dispatcher gives them to drivers with the nearest ones suggested, drivers report where
 they are and pick up and deliver from their phone, and recipients follow their parcel on a map through
 a link with a key in it. The company, its people and its parcels are made up; the streets are real.
