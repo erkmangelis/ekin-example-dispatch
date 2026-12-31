@@ -74,10 +74,10 @@ internal abstract class StaffMember : IRecordMetadata
 internal sealed class Dispatcher : StaffMember, IAudited;
 
 /// <summary>
-/// Not audited: the history is kept for good, and a driver's row carries their last position, which
-/// is kept only while they are on shift (see <see cref="FleetLimits.TrailDays"/> for the trail).
+/// Audited like dispatchers, but without where they are: the history is kept for good, and a driver's
+/// last position is kept only while they are on shift (see <see cref="FleetLimits.TrailDays"/> for the trail).
 /// </summary>
-internal sealed class Driver : StaffMember
+internal sealed class Driver : StaffMember, IAudited
 {
     public const int PhoneMaxLength = 32;
 
@@ -90,11 +90,14 @@ internal sealed class Driver : StaffMember
     public DateTimeOffset? ShiftStartedAt { get; set; }
 
     /// <summary>The last position the driver's phone reported, while on shift.</summary>
+    [NotAudited]
     public Point? LastPosition { get; set; }
 
+    [NotAudited]
     public DateTimeOffset? LastSeenAt { get; set; }
 
     /// <summary>Metres per second, as the phone reported it.</summary>
+    [NotAudited]
     public double? LastSpeed { get; set; }
 
     /// <summary>Optimistic concurrency: PostgreSQL's xmin.</summary>

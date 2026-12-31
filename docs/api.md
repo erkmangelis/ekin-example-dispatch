@@ -43,8 +43,8 @@ most 100. Filters: `status` (comma-separated, such as `Booked,Assigned`), `date`
 
 Parcels, shops, depots and people have `createdAt` and `updatedAt`, set by the server on save, and
 the database records who created and last changed each row (`CreatedBy`, `UpdatedBy`). Depots,
-dispatchers and shops are also audited (`/v1/admin/audit`); drivers are not, because their row
-holds their last position, which the history would keep for good.
+dispatchers, drivers and shops are also audited (`/v1/admin/audit`). A driver's last position,
+speed and time seen are `[NotAudited]`: the history is kept for good, and a position must not be.
 
 ## Status changes and edit conflicts
 
@@ -71,6 +71,30 @@ same key when you retry after a timeout or a dropped connection:
 | The key was used for a different request | 422. Use a new key for a new request. |
 | The first request failed with a 5xx | Nothing was kept, so the retry runs normally. |
 
+Keys belong to the caller who sent them and are kept for 24 hours (`Idempotency:RetentionHours`).
+To make another endpoint retry-safe, add `.WithIdempotency()` to it. PUT and DELETE need no key:
+repeating them gives the same result.
+
 A shop's store can also send its own order number as `reference`: booking again with a reference
 the shop used before answers 200 with the first parcel instead of 201 with a second one, which
 works across days and without keeping keys.
+
+## Routes Ekin already uses
+
+Pick paths for your own endpoints that are not on this list, so a later `ek update` or
+`ek update --set` never brings in a route that clashes with yours. This app's own groups (`/v1/shop`, `/v1/dispatch`,
+`/v1/driver`, `/v1/track`, `/v1/me/company`, `/v1/admin/depots`) sit next to them in `Program.cs`.
+
+| Path | What it is |
+| --- | --- |
+| `/health/live`, `/health/ready` | Health checks for the container and the load balancer |
+| `/openapi/...`, `/scalar` | The API description and its reference page, when `Api:ExposeOpenApi` is on (Development) |
+| `/v1/me`, `/v1/api-keys` | The caller's profile and API keys |
+| `/v1/admin/...` | Admin endpoints; each feature below adds its own group there |
+| `/v1/admin/audit` | Audit history |
+| `/v1/admin/jobs` | Failed background jobs |
+| `/v1/notifications`, `/v1/admin/notifications` | Notifications and devices |
+| `/v1/webhooks/subscriptions`, `/v1/webhooks/incoming/{source}` | Outgoing and incoming webhooks |
+| `/v1/admin/search` | The search table and index: status, rebuild, reindex |
+| gRPC services | On their own HTTP/2 port (see docs/grpc.md) |
+| `/metrics` | Prometheus, on the monitoring port only |

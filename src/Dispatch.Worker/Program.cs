@@ -8,6 +8,9 @@ builder.AddObservability();
 builder.AddDatabase();
 builder.AddCaching();
 builder.AddJobs();
+// Jobs send messages through the same outbox as the API, so a job's integration events and app events
+// are saved with its change. The worker only sends: the API listens and runs the handlers.
+builder.AddMessaging(listen: false);
 // Lets a running job finish before the container is stopped (compose waits 35 seconds).
 builder.Services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromSeconds(30));
 
@@ -16,8 +19,8 @@ builder.Services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
 // Jobs run outside a request, so changes they save have no actor.
 builder.Services.AddHttpContextAccessor();
 builder.Services.TryAddSingleton<ICurrentActor, HttpCurrentActor>();
-// The worker runs the fleet's nightly trail trim. It has no message bus, so jobs that must publish an
-// integration event run in the API instead (see SilentShiftsLoop).
+// The worker runs the fleet's jobs: the nightly trail trim and ending the shifts of drivers whose
+// phone went quiet, which publishes DriverShiftEnded through the outbox for the API to handle.
 builder.Services.AddMembers();
 builder.Services.AddFleetJobs();
 

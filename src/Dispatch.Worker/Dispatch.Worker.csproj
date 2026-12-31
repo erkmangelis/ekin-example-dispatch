@@ -27,6 +27,7 @@
     <Using Include="Dispatch.Api.Infrastructure.Caching" />
     <Using Include="Dispatch.Api.Infrastructure.Idempotency" />
     <Using Include="Dispatch.Api.Infrastructure.Jobs" />
+    <Using Include="Dispatch.Api.Infrastructure.Messaging" />
   </ItemGroup>
 
   <ItemGroup>

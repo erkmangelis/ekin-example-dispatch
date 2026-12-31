@@ -13,13 +13,16 @@ builder.AddNotifications();
 builder.Services.AddMembers();
 builder.Services.AddParcels();
 builder.Services.AddFleetJobs();
-builder.Services.AddHostedService<SilentShiftsLoop>();
 builder.AddSearch();
 builder.AddGrpcApi();
 builder.AddMessaging();
 builder.AddDemo();
 
 var app = builder.Build();
+
+// Before anything that opens a connection: on an empty SQL Server the migration creates the
+// database, and a connection tried before that (a job store's, for one) fails the start.
+await app.PrepareDatabaseAsync();
 
 app.UseApiDefaults();
 app.UseWebApp();
@@ -51,5 +54,4 @@ app.MapGrpcApi();
 app.MapJobsDashboard();
 app.MapWebAppFallback();
 
-await app.PrepareDatabaseAsync();
 await app.RunAsync();

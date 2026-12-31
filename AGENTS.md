@@ -77,14 +77,22 @@ fits the task instead of improvising:
   versioned group in `Program.cs`. Add a version only for a breaking change, and map only the
   endpoints that change to it with `MapToApiVersion`; see `docs/api.md`.
 - Endpoints return `TypedResults`. Errors are ProblemDetails (`TypedResults.Problem`), never plain strings.
-- Validate request contracts with DataAnnotations; the built-in validation runs them.
+- Validate request contracts with DataAnnotations; the built-in validation runs them, but only on
+  `public` types and JSON bodies: an `internal` record and a form (multipart) body are skipped
+  without a warning. Check those by hand, and prove with a test that a bad value answers 400.
+- App types are `internal`. Code that a library generates or finds by reflection sees only public
+  types, so request and response contracts are `public`, and services stay internal.
+  So are integration events and message handlers, which Wolverine compiles code against.
 - Request contracts list only the fields a client may set. Never bind an entity directly.
 - Settings are typed options classes with `ValidateOnStart`. No secrets in appsettings files.
 - Use the injected `TimeProvider`, not `DateTime.Now`, so tests can control time (analyzer EK0001).
   Never block on a task (EK0002) or write `async void` (EK0003); see `docs/analyzers.md`.
 - Integration events are public records published through `IDbContextOutbox` in the same
   transaction as the change; change them like an API (add fields, never rename or remove).
-  Handlers must be safe to run twice. See `docs/messaging.md`.
+  Handlers must be safe to run twice. A handler is a public class whose name ends in `Handler` or
+  `Consumer` (Wolverine finds no other), takes `IServiceScopeFactory` and resolves internal services
+  in `MessageScope.RunAsync`. A saga takes its messages alone: never add a second handler of one of
+  them (`AssertNoCombinedHandlers` fails startup). See `docs/messaging.md`.
 - Repeating in-process work derives from `ScopedBackgroundLoop`; never start a raw `Task.Run` or
   timer. See `docs/background-work.md`.
 - Slow work a request asks for goes into a job (`IJob<TArgs>`, queued with `IJobQueue`); scheduled
@@ -93,7 +101,9 @@ fits the task instead of improvising:
   in `JobIdempotency.RunOnceAsync` with a key for that piece of work.
 - Work that only one instance may do at a time takes an `IDistributedLock` and skips when it is held.
 - Never set `CreatedAt`, `UpdatedAt` or `DeletedAt` (or the `*By` fields) by hand, and never hard-delete
-  a soft-deletable entity: `AuditableEntityInterceptor` does both on save. See `docs/database.md`.
+  a soft-deletable entity: `AuditableEntityInterceptor` does both on save. Seed data and imports that
+  need past times save inside `RecordMetadata.AsOf(time)` instead. Mark a property that must not be
+  kept in the history or exports (a secret's hash, a token) `[NotAudited]`. See `docs/database.md`.
 - Queries go through EF Core. Hand-written SQL (Dapper) is only for a measured hot read path; follow
   `docs/dapper.md`, which keeps the soft-delete filter and parameters.
 - Search reads only the search table, never the parcels table. Something new becomes searchable
@@ -128,6 +138,9 @@ fits the task instead of improvising:
   it may call. Never `new HttpClient()`, and never follow redirects. See `docs/outbound-http.md`.
 - Publish changes with `AppEvents.PublishAsync` after saving, with a type from `AppEventTypes`;
   real-time clients and webhook subscribers both get it from there.
+  Where the change is saved through `IDbContextOutbox`, pass the outbox
+  (`AppEvents.PublishAsync(outbox, event)` before `SaveChangesAndFlushMessagesAsync`), so the event
+  commits with the change and survives a crash.
 - Notify users through `INotifier` with a type from `NotificationTypes`. Never call a push or SMS
   provider directly. See `docs/notifications.md`.
 - Incoming webhooks are handled by an `IIncomingWebhookHandler` registered for their source, in the
@@ -158,7 +171,9 @@ fits the task instead of improvising:
 - Endpoints an API key may call use a user-or-key policy (`services.AddUserOrKeyPolicy(name, scope)`,
   see `AddParcels`) with a scope from `ApiKeyScopes`. Only a shop's parcel endpoints take a key (its
   store books through it); dispatch, driver and admin endpoints stay user-only, so keys never manage
-  keys or reach admin endpoints.
+  keys or reach admin endpoints. Shared data guarded by a permission takes keys only with
+  `AddUserOrKeyPolicy(name, scope, permission)`, which a key passes only when its owner holds the
+  permission. Never write "the user has the permission, or the key has the scope": anyone can make a key.
 - Another shop's parcel, another depot's parcel or driver, and another driver's stop answer 404, not
   403. The tracking page is anonymous: only the HMAC key in the link (`TrackingLinks`) opens it, a
   wrong code or key answers 404, and it never shows the recipient's phone or a driver's position

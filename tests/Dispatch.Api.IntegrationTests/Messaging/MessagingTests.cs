@@ -1,4 +1,9 @@
+extern alias worker;
+
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine.EntityFrameworkCore;
 
 namespace Dispatch.Api.IntegrationTests.Messaging;
 
@@ -73,6 +78,61 @@ public sealed class MessagingTests(ApiFactory api)
 
     private static async Task<List<NotificationResponse>> OverdueAsync(TestCompany company, ParcelResponse parcel) =>
         [.. (await TestCompany.NotificationsAsync(company.Dispatcher, NotificationTypes.PickupOverdue)).Where(notification => notification.Title.Contains(parcel.TrackingCode, StringComparison.Ordinal))];
+
+    // A type no webhook subscription or search case knows, so only the recording sink takes notice.
+    private const string OutboxTestType = "test.outbox";
+
+    [Fact]
+    public async Task App_events_published_through_the_outbox_reach_the_listeners_with_their_data()
+    {
+        var depotId = Guid.NewGuid();
+        var data = new ParcelAppEvent(
+            new ParcelWebhookData(Guid.NewGuid(), "DSP-OUTBOX", "Booked", Guid.NewGuid(), null, "Anna de Boer", "Damrak 1, Amsterdam", null, null, null, DateTimeOffset.UtcNow),
+            depotId,
+            "Outbox shop");
+
+        await using (var scope = api.Services.CreateAsyncScope())
+        {
+            var outbox = scope.ServiceProvider.GetRequiredService<IDbContextOutbox<AppDbContext>>();
+            await using var transaction = await outbox.DbContext.Database.BeginTransactionAsync(TestContext.Current.CancellationToken);
+            await scope.ServiceProvider.GetRequiredService<AppEvents>().PublishAsync(outbox, new AppEvent(OutboxTestType, null, data));
+            await outbox.SaveChangesAndFlushMessagesAsync(TestContext.Current.CancellationToken);
+        }
+
+        // Saved in the transaction, handed out after the commit by the local handler, as the app's own type.
+        var seen = await Eventually.HoldsAsync(
+            () => Task.FromResult(api.Services.GetRequiredService<RecordingSink>().Events),
+            events => events.Any(item => item.Data is ParcelAppEvent parcel && parcel.DepotId == depotId));
+        var parcel = Assert.IsType<ParcelAppEvent>(seen.First(item => item.Data is ParcelAppEvent found && found.DepotId == depotId).Data);
+        Assert.Equal(data, parcel);
+    }
+
+    [Fact]
+    public async Task The_worker_ends_silent_shifts_and_the_api_tells_the_dispatcher()
+    {
+        using var company = await TestCompany.CreateAsync(api);
+        await company.AssignAsync(await company.BookAsync(), company.NearDriverId);
+        await Eventually.HoldsAsync(() => OpenStopsAsync(company, company.NearDriverId), stops => stops == 1);
+        await using (var scope = api.Services.CreateAsyncScope())
+        {
+            var silentSince = DateTimeOffset.UtcNow - EndSilentShiftsJob.SilentFor - TimeSpan.FromMinutes(5);
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Drivers
+                .Where(driver => driver.Id == company.NearDriverId)
+                .ExecuteUpdateAsync(set => set.SetProperty(driver => driver.LastSeenAt, silentSince), TestContext.Current.CancellationToken);
+        }
+
+        // The job runs in the worker, which only sends: DriverShiftEnded goes through its outbox to the API.
+        await using var workerApp = new WorkerTests.WorkerFactory(api, $"worker_{Guid.NewGuid():N}");
+        await using (var scope = workerApp.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<EndSilentShiftsJob>().RunAsync(TestContext.Current.CancellationToken);
+        }
+
+        var told = await Eventually.HoldsAsync(
+            () => TestCompany.NotificationsAsync(company.Dispatcher, NotificationTypes.ShiftEndedWithStops),
+            found => found.Count > 0);
+        Assert.Contains("phone went quiet", Assert.Single(told).Body, StringComparison.Ordinal);
+    }
 
     private static async Task<int> OpenStopsAsync(TestCompany company, Guid driverId)
     {

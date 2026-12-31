@@ -69,9 +69,10 @@ neither, and the retry starts clean. Effects outside the database (an email, a p
 of that transaction: pass the key on to the service that does them if it accepts one.
 `JobIdempotencyTests` proves that running an erase twice leaves the points reported since.
 
-A job cannot publish an integration event: the worker that runs jobs has no message bus, and the
-API runs no job server. Work that must publish (ending the shift of a driver whose phone went
-quiet) is a `ScopedBackgroundLoop` in the API instead (`SilentShiftsLoop`).
+A job can publish an integration event: the worker has a send-only bus, so it saves the event in the
+outbox with the job's change and the API handles it (docs/messaging.md). `EndSilentShiftsJob` runs
+every five minutes and ends the shift of a driver whose phone went quiet for two hours; ending a
+shift twice is not possible, so a second run changes nothing.
 
 ### Retries and failed jobs
 

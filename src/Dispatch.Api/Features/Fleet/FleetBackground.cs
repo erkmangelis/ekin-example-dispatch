@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace Dispatch.Api.Features.Fleet;
 
 /// <summary>
@@ -42,30 +44,23 @@ internal sealed partial class EraseTrailJob(FleetStore fleet, ILogger<EraseTrail
 
 /// <summary>
 /// Takes drivers off shift whose phone has been silent for <see cref="SilentFor"/>, so the board never
-/// shows a stale position as current. A loop in the API rather than a worker job: ending a shift
-/// publishes an integration event through the outbox, and only the API has the message bus. One
-/// instance at a time, through the distributed lock.
+/// shows a stale position as current. A Hangfire recurring job, so the worker runs it: ending a shift
+/// publishes <c>DriverShiftEnded</c> through the outbox, which the worker sends and the API handles.
+/// Safe to run twice: a driver already off shift is not silent on shift any more.
 /// </summary>
-internal sealed partial class SilentShiftsLoop(IServiceScopeFactory scopes, TimeProvider time, ILogger<SilentShiftsLoop> logger)
-    : ScopedBackgroundLoop(scopes, time, logger)
+internal sealed partial class EndSilentShiftsJob(FleetStore fleet, FleetService shifts, TimeProvider time, ILogger<EndSilentShiftsJob> logger)
+    : IRecurringJob
 {
+    public const string Name = "end-silent-shifts";
+
+    /// <summary>Every five minutes.</summary>
+    public const string Cron = "*/5 * * * *";
+
     public static readonly TimeSpan SilentFor = TimeSpan.FromHours(2);
 
-    protected override string Name => "silent-shifts";
-
-    protected override TimeSpan Interval => TimeSpan.FromMinutes(5);
-
-    protected override async Task RunOnceAsync(IServiceProvider services, CancellationToken cancellationToken)
+    public async Task RunAsync(CancellationToken cancellationToken)
     {
-        await using var held = await services.GetRequiredService<IDistributedLock>().TryAcquireAsync(Name, cancellationToken);
-        if (held is null)
-        {
-            return;
-        }
-
-        var fleet = services.GetRequiredService<FleetStore>();
-        var shifts = services.GetRequiredService<FleetService>();
-        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var now = time.GetUtcNow();
         foreach (var driver in await fleet.SilentOnShiftAsync(now - SilentFor, cancellationToken))
         {
             if (await shifts.SetShiftAsync(driver, onShift: false, automatic: true, cancellationToken))
@@ -81,11 +76,12 @@ internal sealed partial class SilentShiftsLoop(IServiceScopeFactory scopes, Time
 
 internal static class FleetSetup
 {
-    /// <summary>What both the API and the worker need: the stores and the nightly trail trim.</summary>
     /// <summary>The fleet's jobs. Called by the API, which queues them, and the worker, which runs them.</summary>
     public static IServiceCollection AddFleetJobs(this IServiceCollection services)
     {
         services.AddScoped<EraseTrailJob>();
+        services.TryAddScoped<FleetService>();
+        services.AddRecurringJob<EndSilentShiftsJob>(EndSilentShiftsJob.Name, EndSilentShiftsJob.Cron);
         return services.AddRecurringJob<TrimTrailsJob>(TrimTrailsJob.Name, TrimTrailsJob.Cron);
     }
 }

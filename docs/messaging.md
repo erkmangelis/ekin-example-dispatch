@@ -31,8 +31,27 @@ runs. Delivery is **at least once**: handlers are idempotent (the stop list is s
 webhooks and notifications run once per message id through `JobIdempotency`).
 
 This service also consumes its own events, through its queue bound to its own exchange like any
-other subscriber. That is what makes webhooks and search durable: `AppEvents` on its own is
-in-process and would lose an event if the app stopped right after the save.
+other subscriber. That is what makes webhooks and search durable: the handlers hand the parcel to
+`AppEvents` inside the delivered message, so a crash before that only delays it.
+
+## App events through the outbox
+
+`AppEvents.PublishAsync(outbox, appEvent)` (Ekin 1.9) stores an app event in the outbox with the
+change; after the commit it goes to a durable local queue in the API, where `AppEventMessageHandler`
+hands it to the listeners (webhooks, search). The parcels do not need it: their app events already
+come from integration events, which also carry them to other services. It is there for a change
+that has no integration event of its own, and `MessagingTests` proves the path with this app's
+`ParcelAppEvent`. Listeners can see an event twice, so they must be safe to run twice.
+
+## The worker sends, the API handles
+
+The worker registers a send-only bus (`builder.AddMessaging(listen: false)`): no handlers, no
+listening. A job in the worker publishes through `IDbContextOutbox<AppDbContext>` exactly as an
+endpoint does, and the message goes to the exchange (integration events) or the API's queue (app
+events), so each message keeps one handler in one process. `EndSilentShiftsJob` does this: it ends
+the shift of a driver whose phone went quiet and publishes `DriverShiftEnded`, which the API's
+`FleetEventsHandler` turns into a notification for the dispatchers. `compose.yaml` and the AppHost
+give the worker the broker's connection string.
 
 ## The pickup watch
 
@@ -57,11 +76,13 @@ publishes both in one transaction).
 
 ## Writing a handler
 
-- A public class whose name ends in `Handler` exactly (Wolverine finds no other name; it only logs
-  a warning), with a public `Handle(TEvent message, ...)` method.
+- A public class whose name ends in `Handler` or `Consumer` (Wolverine finds no other name; it
+  only logs a warning), with a public `Handle(TEvent message, ...)` method.
 - Wolverine generates code that calls it from an assembly of its own, which sees only public types,
   and it refuses `IServiceProvider` as a parameter. The app's services are internal, so a handler
   takes `IServiceScopeFactory` and resolves them in `MessageScope.RunAsync`.
+- A saga takes the messages it handles alone (see the pickup watch above); `AssertNoCombinedHandlers()`
+  fails startup when a message has two handlers.
 - The code analyzers forbid a class name ending in `EventHandler` (CA1711), hence `ParcelEventsHandler`.
 
 Change events like an HTTP API: add fields, never rename or remove one, and publish a new event type
@@ -83,14 +104,9 @@ code ahead of time: end `Program.cs` with `return await app.RunJasperFxCommands(
 `dotnet run --project src/Dispatch.Api -- codegen write`, commit the `Internal/Generated` folder and set
 `options.CodeGeneration.TypeLoadMode = TypeLoadMode.Static`. Regenerate whenever a handler changes.
 
-## The worker has no bus
-
-`Dispatch.Worker` runs Hangfire jobs and has no Wolverine. Work that publishes an event (ending
-the shift of a driver whose phone went quiet) therefore runs in the API, as a `ScopedBackgroundLoop`
-with a distributed lock (`SilentShiftsLoop`), not as a job.
-
 ## Tests
 
 `tests/Dispatch.Api.IntegrationTests/Messaging` starts a RabbitMQ container and runs real flows:
 a parcel nobody picks up alerts the dispatcher, a picked-up one does not, the stop list follows the
-events, and an event waits out a broker stop in the outbox. The tests shorten the wait to seconds.
+events, an event waits out a broker stop in the outbox, an app event goes through the outbox with
+its data, and the worker's silent-shift job reaches the API's handler. The tests shorten the wait to seconds.

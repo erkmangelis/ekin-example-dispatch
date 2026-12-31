@@ -2,6 +2,8 @@
 
 A recipe for a new feature with endpoints, storage and tests. Parcels (`src/Modules/Parcels` and
 `Features/Parcels`) is the worked example; copy its shape rather than inventing a new one.
+`docs/add-a-feature.md` shows each step with code for these options, using Ekin's notes sample, which
+this app does not have; follow the parcels for the real shape.
 
 1. **Agree on the behaviour.** Write down the endpoints (method, route, request, response, error
    cases) and who may call them before writing code. If the request is unclear, ask.

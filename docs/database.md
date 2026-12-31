@@ -49,10 +49,15 @@ filtered to rows that are not deleted (Dispatch has none: parcels close, they ar
 `IgnoreQueryFilters([SoftDelete.Filter])`; restore one by setting `DeletedAt` back to null. A save
 that changes nothing writes no audit entry.
 
+Seed data and imports that need a past save inside `RecordMetadata.AsOf(time)`: every save in that
+scope is stamped with that time instead of the clock, `CreatedAt`, `UpdatedAt`, `DeletedAt` and the
+audit entry alike. Never use it for a request's own changes.
+
 Audit entries hold the values they record, so never mark an entity `IAudited` if it keeps secrets in
-plain properties, or data that must not be kept for good (a driver's position), and give audited
-entities keys you set before saving (`Guid.CreateVersion7()`). Geography points are recorded as
-text (`POINT (lon lat)`). Depots, dispatchers and shops are audited here.
+plain properties. Mark a property that must not be kept there with `[NotAudited]` (a driver's last
+position, speed and time seen): the entry still says the entity changed, the value stays out. Give
+audited entities keys you set before saving (`Guid.CreateVersion7()`). Geography points are recorded
+as text (`POINT (lon lat)`). Depots, dispatchers, drivers and shops are audited here.
 Roles with the `audit.read` permission read every entry at `GET /v1/admin/audit`.
 
 Soft-deleted rows and audit entries are kept until you delete them. Plan a retention rule (for
@@ -74,6 +79,22 @@ migration to one of them.
 
 Write migrations so the previous API version still works against the new schema (add columns as
 nullable, backfill, then tighten in a later release). That keeps rollbacks to an image tag change.
+
+## Code that depends on the database
+
+Most of the app goes through EF Core and runs on PostgreSQL, SQL Server and SQLite alike. These
+pieces do not, so look for them in your own code before you change the database:
+
+- **Concurrency tokens.** PostgreSQL's `xmin` is a 32-bit `uint`, SQL Server's `rowversion` a 64-bit
+  `ulong` (`byte[]` in EF Core), SQLite has neither. A `version` in a response changes type with
+  them, which an API compatibility check reports as a breaking change.
+- **Text matching.** `EF.Functions.ILike` is PostgreSQL only; `Like` works everywhere, but its case
+  rules follow the database's collation, and SQL Server treats `[` as a pattern character.
+- **Hand-written SQL.** Dapper queries, `FromSql` and `ExecuteSql` use one dialect: quoting
+  (`"name"` or `[name]`), `LIMIT` or `TOP`, `RETURNING` or `OUTPUT`, `now()` or `SYSUTCDATETIME()`.
+- **Column types.** `jsonb`, arrays, `citext`, map and vector columns exist only on PostgreSQL.
+- **Migrations.** They are generated for one provider. A change of database means a fresh
+  `InitialCreate` for each context, not the old ones.
 
 ## Backups
 

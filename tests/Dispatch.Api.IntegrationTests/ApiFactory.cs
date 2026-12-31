@@ -45,6 +45,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     internal RabbitMqContainer Broker => _broker;
 
+    internal string BrokerConnectionString => $"amqp://{RabbitMqBuilder.DefaultUsername}:{RabbitMqBuilder.DefaultPassword}@127.0.0.1:{_brokerPort}";
+
     internal const string MeilisearchKey = "test-meilisearch-master-key";
 
     // Meilisearch, the same search engine compose runs.
@@ -120,7 +122,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseSetting("OutboundHttp:Meilisearch:AllowHttp", "true");
         builder.UseSetting("Search:Meilisearch:Key", MeilisearchKey);
         builder.UseSetting("Search:Meilisearch:SyncIntervalSeconds", "1");
-        builder.UseSetting("ConnectionStrings:Messaging", $"amqp://{RabbitMqBuilder.DefaultUsername}:{RabbitMqBuilder.DefaultPassword}@127.0.0.1:{_brokerPort}");
+        builder.UseSetting("ConnectionStrings:Messaging", BrokerConnectionString);
         builder.UseSetting("Messaging:PickupDueSeconds", MessagingTests.PickupDueSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         builder.UseSetting("Tracking:LinkKey", "test-only-key-for-tracking-links-0123456789");
         builder.UseSetting("Tracking:PublicBaseUrl", "https://dispatch.example.test");
@@ -171,6 +173,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 });
             }
             services.AddScoped<FlakyJob>();
+            // Sees every app event the listeners get, for the outbox tests.
+            services.AddSingleton<RecordingSink>();
+            services.AddSingleton<IAppEventSink>(provider => provider.GetRequiredService<RecordingSink>());
             WithoutHangfireLogs(services);
             if (_started)
             {
