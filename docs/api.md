@@ -98,3 +98,4 @@ Pick paths for your own endpoints that are not on this list, so a later `ek upda
 | `/v1/admin/search` | The search table and index: status, rebuild, reindex |
 | gRPC services | On their own HTTP/2 port (see docs/grpc.md) |
 | `/metrics` | Prometheus, on the monitoring port only |
+| everything else | The web app's pages (`index.html`) and files from `wwwroot`; see docs/web.md |

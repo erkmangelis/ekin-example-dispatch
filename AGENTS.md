@@ -141,6 +141,11 @@ fits the task instead of improvising:
   Where the change is saved through `IDbContextOutbox`, pass the outbox
   (`AppEvents.PublishAsync(outbox, event)` before `SaveChangesAndFlushMessagesAsync`), so the event
   commits with the change and survives a crash.
+- The web app lives in `web/` (React, Vite, TypeScript, Leaflet) and builds into the API's `wwwroot` (ignored by
+  git). It calls the API with relative paths from the same origin. Every path under `/v{n}`,
+  `/health` and `/openapi` stays the API's (`SecurityHeaders.IsApi`): never let the page fallback
+  answer an API path. Loosen the page's Content-Security-Policy one directive at a time. See
+  `docs/web.md`.
 - Notify users through `INotifier` with a type from `NotificationTypes`. Never call a push or SMS
   provider directly. See `docs/notifications.md`.
 - Incoming webhooks are handled by an `IIncomingWebhookHandler` registered for their source, in the

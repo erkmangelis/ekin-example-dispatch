@@ -51,16 +51,34 @@ internal static class SecurityHeaders
             await next(context);
         });
 
-    /// <summary>The API's own paths; everything else is the web app.</summary>
-    public static bool IsApi(PathString path) =>
-        IsVersionSegment(path) || path.StartsWithSegments("/health") || path.StartsWithSegments("/openapi") || path.StartsWithSegments("/metrics")
-        || path.StartsWithSegments("/fleet.v1.Positions") || path.StartsWithSegments("/grpc.health.v1.Health") || path.StartsWithSegments("/grpc.reflection.v1alpha.ServerReflection");
+    /// <summary>The API's own paths. Everything else belongs to the web app.</summary>
+    public static bool IsApi(PathString path)
+    {
+        if (IsVersionSegment(path) || path.StartsWithSegments("/health") || path.StartsWithSegments("/openapi"))
+        {
+            return true;
+        }
+
+        if (path.StartsWithSegments(Observability.PrometheusPath))
+        {
+            return true;
+        }
+
+        // gRPC services are on their own port, but their paths are the API's on any port.
+        if (path.StartsWithSegments("/fleet.v1.Positions") || path.StartsWithSegments("/grpc.health.v1.Health")
+            || path.StartsWithSegments("/grpc.reflection.v1alpha.ServerReflection"))
+        {
+            return true;
+        }
+
+        return false;
+    }
 
     /// <summary>Any <c>/v{n}</c> path is the API's, also a version that does not exist, so it answers 404 and never the web app.</summary>
     private static bool IsVersionSegment(PathString path)
     {
         var value = path.Value;
-        if (value is null || value.Length < 3 || value[1] != 'v')
+        if (value is null || value.Length < 3 || value[1] is not ('v' or 'V'))
         {
             return false;
         }

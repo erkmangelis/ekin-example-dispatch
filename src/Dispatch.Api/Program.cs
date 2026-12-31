@@ -25,7 +25,6 @@ var app = builder.Build();
 await app.PrepareDatabaseAsync();
 
 app.UseApiDefaults();
-app.UseWebApp();
 app.MapHealthEndpoints();
 app.MapDemoIssuer();
 
@@ -52,6 +51,8 @@ admin.MapSearchAdminEndpoints();
 app.MapGrpcApi();
 
 app.MapJobsDashboard();
+
+// Last: index.html for every other path that is not the API's (docs/web.md).
 app.MapWebAppFallback();
 
 await app.RunAsync();

@@ -30,7 +30,7 @@
     "monitoring": true,
     "worker": true,
     "media": false,
-    "web": false,
+    "web": true,
     "example": "notes",
     "aspire": true,
     "helm": true,

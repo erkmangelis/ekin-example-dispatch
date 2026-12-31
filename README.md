@@ -78,6 +78,7 @@ Open <http://localhost:5080/scalar> for the API reference. Health: `/health/live
 [docs/search.md](docs/search.md) covers full-text search, what users can type and rebuilding the index.
 [docs/geospatial.md](docs/geospatial.md) covers points, distances, the nearest drivers and trails.
 [docs/documents.md](docs/documents.md) covers the drivers' manifests as PDF and CSV.
+[docs/web.md](docs/web.md) covers the web app in `web/` that the API serves.
 [docs/notifications.md](docs/notifications.md) covers the in-app inbox, preferences, push and SMS.
 [docs/webhooks.md](docs/webhooks.md) covers signed incoming and outgoing webhooks.
 [docs/outbound-http.md](docs/outbound-http.md) covers calling other services safely.
