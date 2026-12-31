@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -14,6 +15,12 @@ namespace Dispatch.Api.Data;
 /// </summary>
 internal sealed class AuditableEntityInterceptor(TimeProvider time, ICurrentActor actor) : SaveChangesInterceptor
 {
+    // Enums are recorded by name, as the API answers them, so history stays readable when members change.
+    private static readonly JsonSerializerOptions _changesJson = new(JsonSerializerOptions.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     // Kept out of the recorded changes: the audit entry already says when and who.
     private static readonly HashSet<string> _unaudited =
     [
@@ -82,7 +89,7 @@ internal sealed class AuditableEntityInterceptor(TimeProvider time, ICurrentActo
                     EntityType = entry.Metadata.ClrType.Name,
                     EntityId = string.Join(',', entry.Metadata.FindPrimaryKey()!.Properties.Select(key => entry.Property(key.Name).CurrentValue)),
                     Action = action,
-                    Changes = JsonSerializer.Serialize(changes, JsonSerializerOptions.Web),
+                    Changes = JsonSerializer.Serialize(changes, _changesJson),
                     ActorId = actorId,
                     OccurredAt = now,
                     TraceId = Activity.Current?.TraceId.ToString(),
@@ -103,7 +110,8 @@ internal sealed class AuditableEntityInterceptor(TimeProvider time, ICurrentActo
         foreach (var property in entry.Properties)
         {
             var metadata = property.Metadata;
-            if (_unaudited.Contains(metadata.Name) || metadata.IsConcurrencyToken || metadata.IsShadowProperty())
+            if (_unaudited.Contains(metadata.Name) || metadata.IsConcurrencyToken || metadata.IsShadowProperty()
+                || metadata.PropertyInfo?.IsDefined(typeof(NotAuditedAttribute), inherit: true) == true)
             {
                 continue;
             }
@@ -121,9 +129,6 @@ internal sealed class AuditableEntityInterceptor(TimeProvider time, ICurrentActo
         return changes;
     }
 
-    /// <summary>
-    /// A value as the history keeps it. A PostGIS point is written as text (<c>POINT (lon lat)</c>):
-    /// serialized as an object it would be the geometry's whole object graph.
-    /// </summary>
+    /// <summary>A value as the history keeps it: a geometry as WKT text (<c>POINT (28.97 41.01)</c>), not its object graph.</summary>
     private static object? Value(object? value) => value is NetTopologySuite.Geometries.Geometry geometry ? geometry.AsText() : value;
 }

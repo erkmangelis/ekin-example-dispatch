@@ -1,7 +1,7 @@
 # Courier dispatch: an Ekin example
 
 Same-day courier dispatch for a small delivery company, built with [Ekin](https://getekin.dev) 1.5.0
-as an example and a lab test of the template. Shops book parcels (by hand or from their web store with
+(updated to 1.9.0) as an example and a lab test of the template. Shops book parcels (by hand or from their web store with
 an API key), a dispatcher gives them to drivers with the nearest ones suggested, drivers report where
 they are and pick up and deliver from their phone, and recipients follow their parcel on a map through
 a link with a key in it. The company, its people and its parcels are made up; the streets are real.
@@ -78,6 +78,7 @@ Open <http://localhost:5080/scalar> for the API reference. Health: `/health/live
 [docs/search.md](docs/search.md) covers full-text search, what users can type and rebuilding the index.
 [docs/geospatial.md](docs/geospatial.md) covers points, distances, the nearest drivers and trails.
 [docs/documents.md](docs/documents.md) covers the drivers' manifests as PDF and CSV.
+[docs/web.md](docs/web.md) covers the web app in `web/` that the API serves.
 [docs/notifications.md](docs/notifications.md) covers the in-app inbox, preferences, push and SMS.
 [docs/webhooks.md](docs/webhooks.md) covers signed incoming and outgoing webhooks.
 [docs/outbound-http.md](docs/outbound-http.md) covers calling other services safely.
@@ -132,6 +133,10 @@ Send it as the `X-Api-Key` header. A key acts as its owner but only within its s
 (`parcels:read`, `parcels:write`), only on a shop's parcel endpoints, and it never reaches `/v1/api-keys` or `/v1/admin`. Only a SHA-256
 hash is stored. `POST /v1/api-keys/{id}/rotate` issues a replacement and keeps the old key working
 for `overlapHours` (default 0), and `DELETE /v1/api-keys/{id}` revokes it.
+The provider owns the accounts, so the API cannot see that a person was removed or blocked there:
+their keys keep working until they expire (365 days at most). Revoke a leaving person's keys
+(`DELETE /v1/api-keys/{id}` as them, or delete their rows in `ApiKeys`) when you remove them at the
+provider. Keys carry no roles here, so a policy that asks for a permission refuses every key.
 
 ### Profile and preferences
 
@@ -158,6 +163,9 @@ container and runs the k6 load test in `loadtest/` against it ([docs/load-testin
 and code flaws ([docs/security-scanning.md](docs/security-scanning.md)).
 
 ## Layout
+
+To add your own feature, [docs/add-a-feature.md](docs/add-a-feature.md) builds one step by step,
+with the code and why each part is written that way.
 
 ```text
 src/Dispatch.Api/

@@ -33,7 +33,7 @@ public sealed class AuditTests(ApiFactory api) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Adding_a_dispatcher_is_audited_and_adding_a_driver_is_not()
+    public async Task People_are_audited_and_a_drivers_position_is_not()
     {
         var depot = await CreateDepotAsync();
         var dispatcher = await AddMemberAsync(depot, "dispatcher");
@@ -46,7 +46,10 @@ public sealed class AuditTests(ApiFactory api) : IAsyncLifetime
             $"/v1/admin/audit?entityType=Driver&entityId={driver}", TestContext.Current.CancellationToken);
 
         Assert.Equal(["Created"], dispatchers!.Items.Select(entry => entry.Action));
-        Assert.Empty(drivers!.Items);
+        var created = Assert.Single(drivers!.Items);
+        Assert.Contains("\"name\"", created.Changes.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("lastPosition", created.Changes.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("lastSeenAt", created.Changes.GetRawText(), StringComparison.OrdinalIgnoreCase);
         auditor.Client.Dispose();
     }
 

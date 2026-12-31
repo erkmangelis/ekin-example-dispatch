@@ -42,6 +42,7 @@ var api = builder.AddDotnetProject("api", "../Dispatch.Api/Dispatch.Api.csproj")
 builder.AddDotnetProject("worker", "../Dispatch.Worker/Dispatch.Worker.csproj")
     .WithReference(database)
     .WithReference(cache)
+    .WithReference(broker)
     .WaitFor(api);
 
 await builder.Build().RunAsync();

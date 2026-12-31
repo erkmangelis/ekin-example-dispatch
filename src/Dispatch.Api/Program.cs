@@ -13,7 +13,6 @@ builder.AddNotifications();
 builder.Services.AddMembers();
 builder.Services.AddParcels();
 builder.Services.AddFleetJobs();
-builder.Services.AddHostedService<SilentShiftsLoop>();
 builder.AddSearch();
 builder.AddGrpcApi();
 builder.AddMessaging();
@@ -21,8 +20,11 @@ builder.AddDemo();
 
 var app = builder.Build();
 
+// Before anything that opens a connection: on an empty SQL Server the migration creates the
+// database, and a connection tried before that (a job store's, for one) fails the start.
+await app.PrepareDatabaseAsync();
+
 app.UseApiDefaults();
-app.UseWebApp();
 app.MapHealthEndpoints();
 app.MapDemoIssuer();
 
@@ -49,7 +51,8 @@ admin.MapSearchAdminEndpoints();
 app.MapGrpcApi();
 
 app.MapJobsDashboard();
+
+// Last: index.html for every other path that is not the API's (docs/web.md).
 app.MapWebAppFallback();
 
-await app.PrepareDatabaseAsync();
 await app.RunAsync();
